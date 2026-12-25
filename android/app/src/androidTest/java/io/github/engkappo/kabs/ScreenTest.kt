@@ -12,6 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.regex.Pattern
 
 /** Taps through the real screens: compress, add, delete and extract. */
 @RunWith(AndroidJUnit4::class)
@@ -35,6 +36,14 @@ class ScreenTest {
         waitFor(text).click()
         device.waitForIdle()
     }
+
+    /** Dialog buttons are drawn in capitals on some Android versions. */
+    private fun button(text: String) = checkNotNull(
+        device.wait(
+            Until.findObject(By.text(Pattern.compile(Pattern.quote(text), Pattern.CASE_INSENSITIVE))),
+            20_000,
+        )
+    ) { "button \"$text\" never appeared" }
 
     /** Dismiss the report of a finished job. */
     private fun done() {
@@ -95,8 +104,9 @@ class ScreenTest {
         picture("archive-dark")
         changeTheme("Light")
         checkNotNull(device.wait(Until.findObject(By.desc("Theme")), 20_000)).click()
-        tap("About")
-        waitFor("Privacy policy")
+        button("About").click()
+        device.waitForIdle()
+        button("Privacy policy")
         picture("about")
         tap("OK")
         tap("Delete (1)")
