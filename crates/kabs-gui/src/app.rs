@@ -2,13 +2,16 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui;
+use egui_phosphor::regular as icons;
 use kabs_core::{BenchRow, Error, Job, Overwrite, Report};
 
 use crate::browser::{self, Browser};
 use crate::compress::{self, Form};
-use crate::lang::{button_text, colored, heading, shaped, sized, weak, Lang};
+use crate::lang::{colored, heading, shaped, sized, weak, Lang};
 use crate::task::{Done, Task};
+use crate::theme::{self, palette};
 use crate::util::{folder_for, reveal, size};
+use crate::widgets::{action, card, header, preferences, tile, Kind};
 
 /// How the program was launched.
 pub enum Start {
@@ -67,6 +70,7 @@ fn extract_job(archive: PathBuf, dest: PathBuf, selection: Vec<String>, pw: Opti
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, start: Start) -> Self {
         cc.egui_ctx.set_zoom_factor(1.1);
+        theme::install(&cc.egui_ctx);
         let mut app = Self {
             screen: Screen::Home,
             form: Form::default(),
@@ -328,23 +332,85 @@ impl App {
 
 impl App {
     fn home(&mut self, ui: &mut egui::Ui) {
-        let lang = self.lang;
+        // Theme and language sit in the far corner.
+        let far = if self.lang.rtl() {
+            egui::Layout::left_to_right(egui::Align::Center)
+        } else {
+            egui::Layout::right_to_left(egui::Align::Center)
+        };
+        let corner = egui::vec2(ui.available_width(), 36.0);
+        let mut lang = self.lang;
+        ui.allocate_ui_with_layout(corner, far, |ui| preferences(ui, &mut lang, true));
+        self.lang = lang;
+
+        const TILE: egui::Vec2 = egui::vec2(300.0, 88.0);
+        let width = TILE.x * 2.0 + 12.0;
         ui.vertical_centered(|ui| {
-            ui.add_space(40.0);
-            let title = sized(ui, lang.t("Kabs", "كبس"), 46.0);
-            ui.label(title);
+            ui.add_space(18.0);
+            let mark = egui::RichText::new(icons::PACKAGE)
+                .size(56.0)
+                .color(palette(ui).accent);
+            ui.label(mark);
+            ui.label(sized(ui, lang.t("Kabs", "كبس"), 34.0));
             let tagline = lang.t(
                 "Compress, extract, protect and repair",
                 "ضغط وفك وحماية وإصلاح",
             );
             ui.label(weak(ui, tagline));
-            ui.add_space(26.0);
-            let big = |ui: &mut egui::Ui, text: &str| {
-                let text = sized(ui, text, 17.0);
-                ui.add(egui::Button::new(text).min_size(egui::vec2(280.0, 40.0)))
-                    .clicked()
-            };
-            if big(ui, lang.t("Open an archive", "فتح أرشيف")) {
+            ui.add_space(22.0);
+        });
+
+        let margin = ((ui.available_width() - width) / 2.0).max(0.0);
+        let mut chosen = None;
+        for pair in [0, 2] {
+            let line = egui::vec2(ui.available_width(), TILE.y);
+            ui.allocate_ui_with_layout(line, lang.flow(), |ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                ui.add_space(margin);
+                for number in pair..pair + 2 {
+                    let (icon, title, hint, kind) = match number {
+                        0 => (
+                            icons::FOLDER_OPEN,
+                            lang.t("Open an archive", "فتح أرشيف"),
+                            lang.t("Look inside and extract", "عرض المحتويات وفك الضغط"),
+                            Kind::Primary,
+                        ),
+                        1 => (
+                            icons::FILES,
+                            lang.t("Compress files", "ضغط ملفات"),
+                            lang.t("Pick one or more files", "اختر ملفاً أو أكثر"),
+                            Kind::Normal,
+                        ),
+                        2 => (
+                            icons::FOLDER_PLUS,
+                            lang.t("Compress a folder", "ضغط مجلد"),
+                            lang.t("A folder and everything in it", "المجلد وكل ما بداخله"),
+                            Kind::Normal,
+                        ),
+                        _ => (
+                            icons::CHART_BAR,
+                            lang.t("Compare methods", "مقارنة طرق الضغط"),
+                            lang.t("Try them on your own file", "جرّبها على ملف من ملفاتك"),
+                            Kind::Normal,
+                        ),
+                    };
+                    if tile(ui, lang, TILE, icon, title, hint, kind).clicked() {
+                        chosen = Some(number);
+                    }
+                }
+            });
+        }
+        ui.vertical_centered(|ui| {
+            ui.add_space(20.0);
+            let hint = lang.t(
+                "Or drop files anywhere on this window.",
+                "أو اسحب الملفات إلى أي مكان في هذه النافذة.",
+            );
+            ui.label(weak(ui, hint));
+        });
+
+        match chosen {
+            Some(0) => {
                 let filter = [
                     "kabs", "001", "zip", "7z", "rar", "tar", "gz", "tgz", "xz", "txz", "zst",
                     "bz2", "exe",
@@ -357,88 +423,80 @@ impl App {
                     self.open(&ctx, path);
                 }
             }
-            if big(ui, lang.t("Compress files", "ضغط ملفات")) {
+            Some(1) => {
                 if let Some(files) = rfd::FileDialog::new().pick_files() {
                     self.compress(files);
                 }
             }
-            if big(ui, lang.t("Compress a folder", "ضغط مجلد")) {
+            Some(2) => {
                 if let Some(folders) = rfd::FileDialog::new().pick_folders() {
                     self.compress(folders);
                 }
             }
-            if big(
-                ui,
-                lang.t("Compare compression methods", "مقارنة طرق الضغط"),
-            ) {
+            Some(_) => {
                 if let Some(file) = rfd::FileDialog::new().pick_file() {
                     let title = lang.t("Comparing", "جارٍ المقارنة");
                     self.task = Some(Task::bench(ui.ctx(), title, file));
                 }
             }
-            ui.add_space(22.0);
-            let hint = lang.t(
-                "Drop an archive here to open it, or files to compress them.",
-                "اسحب أرشيفاً إلى هنا لفتحه، أو ملفات لضغطها.",
-            );
-            ui.label(weak(ui, hint));
-            ui.add_space(14.0);
-            // Each language is offered in its own words.
-            let other = lang.t("العربية", "English");
-            if ui.button(button_text(ui, other)).clicked() {
-                self.lang = if lang.rtl() { Lang::En } else { Lang::Ar };
-                self.lang.choose();
-            }
-        });
+            None => {}
+        }
     }
 
     fn unpack(&mut self, ui: &mut egui::Ui) {
-        let lang = self.lang;
+        let mut lang = self.lang;
         let Screen::Unpack { archive, dest } = &mut self.screen else {
             return;
         };
-        ui.add_space(20.0);
-        let title = lang.t("Self-extracting archive", "أرشيف ذاتي الفك");
-        ui.label(heading(ui, title));
         let name = archive.file_name().unwrap_or_default().to_string_lossy();
-        ui.label(shaped(ui, &name));
-        ui.add_space(14.0);
-        ui.label(shaped(ui, lang.t("Extract to", "فك الضغط إلى")));
-        lang.row(ui, |ui| {
-            ui.add(egui::TextEdit::singleline(dest).desired_width(440.0));
-            let browse = button_text(ui, lang.t("Browse", "استعراض"));
-            if ui.button(browse).clicked() {
-                if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                    *dest = folder.to_string_lossy().into_owned();
+        let far = if lang.rtl() {
+            egui::Layout::left_to_right(egui::Align::Center)
+        } else {
+            egui::Layout::right_to_left(egui::Align::Center)
+        };
+        let corner = egui::vec2(ui.available_width(), 36.0);
+        ui.allocate_ui_with_layout(corner, far, |ui| preferences(ui, &mut lang, true));
+        ui.add_space(30.0);
+        let mut start = false;
+        card(ui, lang, |ui| {
+            let title = lang.t("Self-extracting archive", "أرشيف ذاتي الفك");
+            ui.label(heading(ui, title));
+            ui.label(weak(ui, &name));
+            ui.add_space(8.0);
+            ui.label(shaped(ui, lang.t("Extract to", "فك الضغط إلى")));
+            lang.row(ui, |ui| {
+                ui.add(egui::TextEdit::singleline(dest).desired_width(520.0));
+                let browse = lang.t("Browse", "استعراض");
+                if action(ui, icons::FOLDER_OPEN, browse, true, Kind::Normal).clicked() {
+                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                        *dest = folder.to_string_lossy().into_owned();
+                    }
                 }
-            }
+            });
+            ui.add_space(8.0);
+            let label = lang.t("Extract", "فك الضغط");
+            let ready = !dest.trim().is_empty();
+            start = action(ui, icons::EXPORT, label, ready, Kind::Primary).clicked();
         });
-        ui.add_space(14.0);
-        let button = egui::Button::new(sized(ui, lang.t("Extract", "فك الضغط"), 18.0));
-        if ui.add_enabled(!dest.trim().is_empty(), button).clicked() {
-            let job = extract_job(
+        if start {
+            self.queued = Some(extract_job(
                 archive.clone(),
                 PathBuf::from(dest.trim()),
                 Vec::new(),
                 None,
-            );
-            self.queued = Some(job);
+            ));
         }
+        self.lang = lang;
     }
 
     fn bench(&mut self, ui: &mut egui::Ui) {
-        let lang = self.lang;
+        let mut lang = self.lang;
+        let title = lang.t("Compression methods on your file", "طرق الضغط على ملفك");
+        let back = header(ui, &mut lang, title, "");
+        self.lang = lang;
         let Screen::Bench(rows) = &self.screen else {
             return;
         };
-        let mut back = false;
-        lang.row(ui, |ui| {
-            let text = button_text(ui, lang.t("< Back", "رجوع"));
-            back = ui.button(text).clicked();
-            let title = lang.t("Compression methods on your file", "طرق الضغط على ملفك");
-            ui.label(heading(ui, title));
-        });
-        ui.separator();
         // Columns are listed in reading order and mirrored for Arabic.
         let cells = |ui: &mut egui::Ui, mut cells: [String; 6]| {
             if lang.rtl() {
@@ -449,33 +507,35 @@ impl App {
             }
             ui.end_row();
         };
-        egui::Grid::new("bench")
-            .striped(true)
-            .spacing([28.0, 8.0])
-            .show(ui, |ui| {
-                let titles = [
-                    lang.t("Method", "الطريقة"),
-                    lang.t("Level", "المستوى"),
-                    lang.t("Result size", "الحجم الناتج"),
-                    lang.t("Ratio", "النسبة"),
-                    lang.t("Pack", "سرعة الضغط"),
-                    lang.t("Unpack", "سرعة الفك"),
-                ];
-                cells(ui, titles.map(str::to_string));
-                for r in rows {
-                    cells(
-                        ui,
-                        [
-                            r.codec.to_string(),
-                            r.level.to_string(),
-                            size(r.compressed),
-                            format!("{:.1}%", r.ratio),
-                            format!("{:.0} MB/s", r.compress_mb_s),
-                            format!("{:.0} MB/s", r.decompress_mb_s),
-                        ],
-                    );
-                }
-            });
+        card(ui, lang, |ui| {
+            egui::Grid::new("bench")
+                .striped(true)
+                .spacing([34.0, 10.0])
+                .show(ui, |ui| {
+                    let titles = [
+                        lang.t("Method", "الطريقة"),
+                        lang.t("Level", "المستوى"),
+                        lang.t("Result size", "الحجم الناتج"),
+                        lang.t("Ratio", "النسبة"),
+                        lang.t("Pack", "سرعة الضغط"),
+                        lang.t("Unpack", "سرعة الفك"),
+                    ];
+                    cells(ui, titles.map(str::to_string));
+                    for r in rows {
+                        cells(
+                            ui,
+                            [
+                                r.codec.to_string(),
+                                r.level.to_string(),
+                                size(r.compressed),
+                                format!("{:.1}%", r.ratio),
+                                format!("{:.0} MB/s", r.compress_mb_s),
+                                format!("{:.0} MB/s", r.decompress_mb_s),
+                            ],
+                        );
+                    }
+                });
+        });
         if back {
             self.screen = Screen::Home;
         }
@@ -485,7 +545,7 @@ impl App {
         let Screen::Browse(view) = &mut self.screen else {
             return;
         };
-        let action = view.show(ui, self.lang);
+        let action = view.show(ui, &mut self.lang);
         let (archive, password) = (view.path.clone(), view.password.clone());
         let ctx = ui.ctx().clone();
         match action {
@@ -531,8 +591,7 @@ impl App {
                     ui.add(egui::Label::new(current).truncate());
                     if task.progress.is_cancelled() {
                         ui.label(weak(ui, lang.t("Cancelling...", "جارٍ الإلغاء...")));
-                    } else if ui
-                        .button(button_text(ui, lang.t("Cancel", "إلغاء")))
+                    } else if action(ui, icons::X, lang.t("Cancel", "إلغاء"), true, Kind::Normal)
                         .clicked()
                     {
                         task.progress.cancel();
@@ -562,10 +621,10 @@ impl App {
                         field.request_focus();
                     }
                     lang.row(ui, |ui| {
-                        submit |= ui.button(button_text(ui, lang.t("OK", "موافق"))).clicked();
-                        close = ui
-                            .button(button_text(ui, lang.t("Cancel", "إلغاء")))
-                            .clicked();
+                        let ok = lang.t("OK", "موافق");
+                        submit |= action(ui, icons::CHECK, ok, true, Kind::Primary).clicked();
+                        let cancel = lang.t("Cancel", "إلغاء");
+                        close = action(ui, icons::X, cancel, true, Kind::Normal).clicked();
                     });
                 });
             });
@@ -633,13 +692,14 @@ impl App {
                         }
                     }
                     lang.row(ui, |ui| {
-                        close = ui.button(button_text(ui, lang.t("OK", "موافق"))).clicked();
+                        let ok = lang.t("OK", "موافق");
+                        close = action(ui, icons::CHECK, ok, true, Kind::Primary).clicked();
                         if let Ok(Report {
                             output: Some(path), ..
                         }) = result
                         {
-                            let open = button_text(ui, lang.t("Open folder", "فتح المجلد"));
-                            if ui.button(open).clicked() {
+                            let open = lang.t("Open folder", "فتح المجلد");
+                            if action(ui, icons::FOLDER_OPEN, open, true, Kind::Normal).clicked() {
                                 reveal(path);
                             }
                         }
@@ -692,13 +752,14 @@ impl eframe::App for App {
         }
 
         let lang = self.lang;
-        egui::CentralPanel::default().show(ui, |ui| {
+        let frame = egui::Frame::central_panel(ui.style()).inner_margin(16);
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.with_layout(lang.column(), |ui| match &self.screen {
                 Screen::Home => self.home(ui),
                 Screen::Browse(_) => self.browse(ui),
                 Screen::Unpack { .. } => self.unpack(ui),
                 Screen::Bench(_) => self.bench(ui),
-                Screen::Compress => match self.form.show(ui, lang) {
+                Screen::Compress => match self.form.show(ui, &mut self.lang) {
                     compress::Action::None => {}
                     compress::Action::Back => self.screen = Screen::Home,
                     compress::Action::Start(job, sfx) => {

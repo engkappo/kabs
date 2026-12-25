@@ -2,7 +2,6 @@
 <resources>
     <string name="allow_access">السماح بالوصول إلى الملفات</string>
     <string name="access_needed">يحتاج كبس إلى الوصول إلى ملفاتك لضغطها وفك ضغطها.</string>
-    <string name="up">للأعلى</string>
     <string name="select_all">تحديد الكل</string>
     <string name="compress_n">ضغط (%1$d)</string>
     <string name="new_archive">أرشيف جديد</string>
@@ -19,13 +18,25 @@
     <string name="add_to">اختر الملفات لإضافتها إلى %1$s</string>
     <string name="delete_n">حذف (%1$d)</string>
     <string name="confirm_delete">حذف %1$d من العناصر المحددة من الأرشيف؟</string>
+    <string name="back">رجوع</string>
+    <string name="theme">المظهر</string>
+    <string name="theme_light">فاتح</string>
+    <string name="theme_dark">داكن</string>
+    <string name="theme_system">النظام</string>
+    <string name="empty">لا يوجد شيء هنا.</string>
+    <string name="more">المزيد</string>
+    <string name="add">إضافة</string>
+    <string name="compress">ضغط</string>
+    <string name="delete">حذف</string>
+    <string name="folder">مجلد</string>
+    <string name="storage">ذاكرة الجهاز</string>
+    <string name="protect_long">إضافة سجل استرداد</string>
+    <string name="repair_long">إصلاح الأرشيف</string>
     <string name="extract_all">فك الكل</string>
     <string name="extract_n">فك المحدد (%1$d)</string>
     <string name="extract_to">فك الضغط إلى</string>
     <string name="test">فحص</string>
-    <string name="protect">حماية</string>
     <string name="repair">إصلاح</string>
-    <string name="close">إغلاق</string>
     <string name="ok">موافق</string>
     <string name="cancel">إلغاء</string>
     <string name="working">جارٍ العمل</string>

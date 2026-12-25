@@ -9,7 +9,9 @@ mod compress;
 mod lang;
 mod task;
 mod text;
+mod theme;
 mod util;
+mod widgets;
 
 use std::path::PathBuf;
 
@@ -66,8 +68,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Kabs")
-            .with_inner_size([860.0, 620.0])
-            .with_min_inner_size([620.0, 460.0])
+            .with_inner_size([940.0, 660.0])
+            .with_min_inner_size([700.0, 500.0])
             .with_icon(util::icon())
             .with_drag_and_drop(true),
         ..Default::default()

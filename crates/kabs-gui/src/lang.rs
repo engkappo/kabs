@@ -10,17 +10,36 @@ use crate::text::visual_pieces;
 /// Which way text is read, for the helpers that only lay out words.
 static RIGHT_TO_LEFT: AtomicBool = AtomicBool::new(false);
 
+/// Whether the interface is in a right-to-left language.
+pub fn reads_rtl() -> bool {
+    RIGHT_TO_LEFT.load(Ordering::Relaxed)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     En,
     Ar,
 }
 
-fn settings_file() -> Option<PathBuf> {
+fn settings_file(name: &str) -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("Kabs").join("language"))
+    Some(base.join("Kabs").join(name))
+}
+
+pub fn read_setting(name: &str) -> Option<String> {
+    std::fs::read_to_string(settings_file(name)?).ok()
+}
+
+pub fn write_setting(name: &str, value: &str) {
+    let Some(file) = settings_file(name) else {
+        return;
+    };
+    if let Some(folder) = file.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let _ = std::fs::write(file, value);
 }
 
 impl Lang {
@@ -36,7 +55,7 @@ impl Lang {
     pub fn load() -> Self {
         let lang = std::env::var("KABS_LANG")
             .ok()
-            .or_else(|| std::fs::read_to_string(settings_file()?).ok())
+            .or_else(|| read_setting("language"))
             .or_else(sys_locale::get_locale)
             .and_then(|code| Self::from_code(&code))
             .unwrap_or(Lang::En);
@@ -51,15 +70,11 @@ impl Lang {
     /// Use this language from now on.
     pub fn choose(self) {
         self.apply();
-        let Some(file) = settings_file() else { return };
-        if let Some(folder) = file.parent() {
-            let _ = std::fs::create_dir_all(folder);
-        }
         let code = match self {
             Lang::En => "en",
             Lang::Ar => "ar",
         };
-        let _ = std::fs::write(file, code);
+        write_setting("language", code);
     }
 
     pub fn t(self, en: &'static str, ar: &'static str) -> &'static str {
@@ -131,10 +146,6 @@ fn job(ui: &egui::Ui, text: &str, style: TextStyle, color: Color32) -> LayoutJob
 /// Body text; takes the colour of the widget that shows it.
 pub fn shaped(ui: &egui::Ui, text: &str) -> LayoutJob {
     job(ui, text, TextStyle::Body, Color32::PLACEHOLDER)
-}
-
-pub fn button_text(ui: &egui::Ui, text: &str) -> LayoutJob {
-    job(ui, text, TextStyle::Button, Color32::PLACEHOLDER)
 }
 
 pub fn heading(ui: &egui::Ui, text: &str) -> LayoutJob {

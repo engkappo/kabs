@@ -3,6 +3,19 @@ package io.github.engkappo.kabs
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.format.DateFormat
+import java.util.Date
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -23,10 +36,8 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.BaseAdapter
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
@@ -57,7 +68,21 @@ private fun stem(name: String): String {
 }
 
 /** One line of the list: a file on disk, or an entry inside an archive. */
-private data class Row(val name: String, val path: String, val isDir: Boolean, val size: Long)
+private data class Row(
+    val name: String,
+    val path: String,
+    val isDir: Boolean,
+    val size: Long,
+    val modified: Long = 0,
+)
+
+/** What survives the activity being rebuilt, as when the theme changes. */
+private class Kept(
+    val folder: File,
+    val archive: OpenArchive?,
+    val adding: OpenArchive?,
+    val selected: List<String>,
+)
 
 private class OpenArchive(
     val file: File,
@@ -71,6 +96,12 @@ class MainActivity : Activity() {
     private lateinit var subtitle: TextView
     private lateinit var list: ListView
     private lateinit var buttons: LinearLayout
+    private lateinit var back: ImageButton
+    private lateinit var empty: TextView
+    private lateinit var access: LinearLayout
+    /** A job is running; the screen must not be rebuilt under it. */
+    private var busy = false
+    private var themeChanged = false
     private val adapter = Rows()
     private val selected = LinkedHashSet<String>()
     private var rows = listOf<Row>()
@@ -81,11 +112,48 @@ class MainActivity : Activity() {
     private var pending: Intent? = null
     private val main = Handler(Looper.getMainLooper())
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        val night = when (Appearance.chosen(base)) {
+            Appearance.DARK -> Configuration.UI_MODE_NIGHT_YES
+            Appearance.LIGHT -> Configuration.UI_MODE_NIGHT_NO
+            else -> return
+        }
+        applyOverrideConfiguration(Configuration().apply {
+            uiMode = night
+            // Zero keeps the user's own text size.
+            fontScale = 0f
+        })
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildLayout()
-        pending = intent
+        val kept = lastNonConfigurationInstance as? Kept
+        if (kept != null) {
+            folder = kept.folder
+            archive = kept.archive
+            adding = kept.adding
+            selected.addAll(kept.selected)
+        } else if (savedInstanceState == null) {
+            pending = intent
+        }
     }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRetainNonConfigurationInstance(): Any =
+        Kept(folder, archive, adding, selected.toList())
+
+    /** The system switched between light and dark. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (Appearance.chosen(this) != Appearance.SYSTEM) return
+        val night = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (night == shownNight) return
+        if (busy) themeChanged = true else recreate()
+    }
+
+    private var shownNight = 0
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -119,26 +187,94 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    private fun colour(id: Int) = getColor(id)
+
+    private fun rounded(fill: Int, radius: Int, line: Int = 0) = GradientDrawable().apply {
+        cornerRadius = dp(radius).toFloat()
+        setColor(fill)
+        if (line != 0) setStroke(dp(1), line)
+    }
+
+    /** Makes a view show where it was touched, on top of its own background. */
+    private fun touchable(view: View, background: Drawable?) {
+        view.background = RippleDrawable(
+            ColorStateList.valueOf(colour(R.color.accent) and 0x33FFFFFF),
+            background,
+            rounded(Color.WHITE, 14),
+        )
+    }
+
+    private fun iconButton(icon: Int, label: Int, action: () -> Unit) = ImageButton(this).apply {
+        setImageResource(icon)
+        imageTintList = ColorStateList.valueOf(colour(R.color.text))
+        contentDescription = getString(label)
+        touchable(this, null)
+        setOnClickListener { action() }
+        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+    }
+
+    private fun label(size: Float, color: Int = R.color.text) = TextView(this).apply {
+        textSize = size
+        setTextColor(colour(color))
+        textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+    }
+
     private fun buildLayout() {
-        title = TextView(this).apply {
-            textSize = 19f
-            setPadding(dp(16), dp(12), dp(16), 0)
-            ellipsize = TextUtils.TruncateAt.START
+        shownNight = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        back = iconButton(R.drawable.ic_back, R.string.back) { goUp() }
+        title = label(20f).apply {
+            typeface = Typeface.DEFAULT_BOLD
             isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MIDDLE
         }
-        subtitle = TextView(this).apply {
-            alpha = 0.7f
-            setPadding(dp(16), dp(2), dp(16), dp(8))
+        subtitle = label(13f, R.color.muted).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
         }
-        list = ListView(this).apply { adapter = this@MainActivity.adapter }
-        buttons = LinearLayout(this).apply { setPadding(dp(8), dp(4), dp(8), dp(4)) }
-        val bar = HorizontalScrollView(this).apply { addView(buttons) }
-        val root = LinearLayout(this).apply {
+        val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), 0, dp(8), 0)
             addView(title)
             addView(subtitle)
-            addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(bar)
+        }
+        val top = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            addView(back)
+            addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(iconButton(R.drawable.ic_theme, R.string.theme) { chooseTheme() })
+        }
+
+        list = ListView(this).apply {
+            adapter = this@MainActivity.adapter
+            divider = null
+            clipToPadding = false
+            setPadding(dp(8), dp(4), dp(8), dp(8))
+        }
+        empty = label(15f, R.color.muted).apply {
+            setText(R.string.empty)
+            gravity = Gravity.CENTER
+        }
+        access = accessPanel()
+        val middle = FrameLayout(this).apply {
+            addView(list)
+            addView(empty)
+            addView(access)
+        }
+
+        buttons = LinearLayout(this).apply {
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            setBackgroundColor(colour(R.color.surface))
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(colour(R.color.bg))
+            addView(top)
+            addView(middle, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(View(context).apply { setBackgroundColor(colour(R.color.border)) },
+                LinearLayout.LayoutParams(-1, dp(1)))
+            addView(buttons)
         }
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener { view, insets ->
@@ -154,13 +290,104 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun button(label: String, enabled: Boolean = true, action: () -> Unit) {
-        buttons.addView(Button(this).apply {
-            text = label
-            isAllCaps = false
+    /** One entry of the bottom bar: an icon over its name, all of equal width. */
+    private fun button(
+        icon: Int,
+        text: String,
+        enabled: Boolean = true,
+        primary: Boolean = false,
+        danger: Boolean = false,
+        action: () -> Unit,
+    ) {
+        val tint = colour(
+            when {
+                primary -> R.color.on_accent
+                danger -> R.color.danger
+                else -> R.color.text
+            }
+        )
+        val image = ImageView(this).apply {
+            setImageResource(icon)
+            imageTintList = ColorStateList.valueOf(tint)
+        }
+        val name = label(12f).apply {
+            this.text = text
+            setTextColor(tint)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val item = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), dp(8), dp(2), dp(8))
+            addView(image, LinearLayout.LayoutParams(dp(24), dp(24)))
+            addView(name, LinearLayout.LayoutParams(-1, -2))
+            isClickable = true
+            isFocusable = true
             isEnabled = enabled
+            alpha = if (enabled) 1f else 0.35f
             setOnClickListener { action() }
+        }
+        touchable(item, if (primary) rounded(colour(R.color.accent), 14) else null)
+        buttons.addView(item, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            marginStart = dp(2)
+            marginEnd = dp(2)
         })
+    }
+
+    private fun counted(text: Int, withCount: Int) =
+        if (selected.isEmpty()) getString(text) else getString(withCount, selected.size)
+
+    private fun iconFor(row: Row) = when {
+        row.isDir -> R.drawable.ic_folder
+        isArchive(row.name) -> R.drawable.ic_archive
+        else -> R.drawable.ic_file
+    }
+
+    private fun detailOf(row: Row): String {
+        if (row.isDir) return getString(R.string.folder)
+        if (row.modified <= 0) return size(row.size)
+        val date = DateFormat.getDateFormat(this).format(Date(row.modified))
+        return "${size(row.size)}  ·  $date"
+    }
+
+    private class RowViews(
+        val icon: ImageView,
+        val name: TextView,
+        val detail: TextView,
+        val box: CheckBox,
+    )
+
+    private fun newRow(): LinearLayout {
+        val views = RowViews(
+            ImageView(this).apply {
+                setPadding(dp(9), dp(9), dp(9), dp(9))
+                background = rounded(colour(R.color.soft), 12)
+                imageTintList = ColorStateList.valueOf(colour(R.color.accent))
+            },
+            label(16f).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            },
+            label(12f, R.color.muted),
+            CheckBox(this).apply { isFocusable = false },
+        )
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, dp(8), 0)
+            addView(views.name)
+            addView(views.detail)
+        }
+        return LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(64)
+            setPadding(dp(8), dp(6), dp(4), dp(6))
+            addView(views.icon, LinearLayout.LayoutParams(dp(42), dp(42)))
+            addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(views.box)
+            tag = views
+        }
     }
 
     private inner class Rows : BaseAdapter() {
@@ -169,28 +396,23 @@ class MainActivity : Activity() {
         override fun getItemId(position: Int) = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val view = (convertView as? LinearLayout) ?: LinearLayout(this@MainActivity).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(8), dp(6), dp(16), dp(6))
-                addView(CheckBox(context).apply { isFocusable = false })
-                addView(TextView(context).apply {
-                    textSize = 16f
-                    setPadding(dp(8), dp(8), dp(8), dp(8))
-                    textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(TextView(context).apply { alpha = 0.6f })
-            }
+            val view = (convertView as? LinearLayout) ?: newRow()
+            val views = view.tag as RowViews
             val row = rows[position]
-            val box = view.getChildAt(0) as CheckBox
-            box.setOnCheckedChangeListener(null)
-            box.isChecked = row.path in selected
-            box.setOnCheckedChangeListener { _, ticked ->
+            views.icon.setImageResource(iconFor(row))
+            views.name.text = row.name
+            views.detail.text = detailOf(row)
+            views.box.setOnCheckedChangeListener(null)
+            views.box.isChecked = row.path in selected
+            views.box.setOnCheckedChangeListener { _, ticked ->
                 if (ticked) selected.add(row.path) else selected.remove(row.path)
+                notifyDataSetChanged()
                 showButtons()
             }
-            (view.getChildAt(1) as TextView).text = if (row.isDir) "📁 ${row.name}" else row.name
-            (view.getChildAt(2) as TextView).text =
-                if (row.isDir && archive == null) "" else size(row.size)
+            touchable(
+                view,
+                if (row.path in selected) rounded(colour(R.color.soft), 14) else null,
+            )
             view.setOnClickListener { open(row) }
             return view
         }
@@ -198,17 +420,38 @@ class MainActivity : Activity() {
 
     private fun size(bytes: Long) = Formatter.formatShortFileSize(this, bytes)
 
+    private fun chooseTheme() {
+        val choices = listOf(Appearance.LIGHT, Appearance.DARK, Appearance.SYSTEM)
+        val names = arrayOf(
+            getString(R.string.theme_light),
+            getString(R.string.theme_dark),
+            getString(R.string.theme_system),
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.theme)
+            .setSingleChoiceItems(names, choices.indexOf(Appearance.chosen(this))) { dialog, which ->
+                dialog.dismiss()
+                if (choices[which] != Appearance.chosen(this)) {
+                    Appearance.choose(this, choices[which])
+                    recreate()
+                }
+            }
+            .show()
+    }
+
     // ---- navigation -------------------------------------------------------
 
     private fun show() {
+        access.visibility = View.GONE
         val open = archive
         rows = if (open == null) diskRows() else archiveRows(open)
         if (open == null) {
-            title.text = folder.absolutePath
-            subtitle.text = adding?.let { getString(R.string.add_to, it.file.name) } ?: ""
+            val atRoot = folder == Environment.getExternalStorageDirectory()
+            title.text = if (atRoot) getString(R.string.storage) else folder.name
+            subtitle.text = adding?.let { getString(R.string.add_to, it.file.name) }
+                ?: folder.absolutePath
         } else {
-            title.text = open.file.name +
-                if (open.folder.isEmpty()) "" else " / ${open.folder}"
+            title.text = open.file.name
             val listing = open.listing
             var info = getString(
                 R.string.archive_info,
@@ -217,63 +460,102 @@ class MainActivity : Activity() {
                 size(listing.getLong("stored_size")),
             )
             if (listing.getBoolean("encrypted")) info += " · " + getString(R.string.encrypted)
+            if (open.folder.isNotEmpty()) info = "/${open.folder}\n$info"
             subtitle.text = info
         }
+        back.visibility = if (canGoUp()) View.VISIBLE else View.GONE
+        list.visibility = View.VISIBLE
+        empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         adapter.notifyDataSetChanged()
         showButtons()
     }
 
+    private fun canGoUp() =
+        archive != null || adding != null ||
+            (folder != Environment.getExternalStorageDirectory() &&
+                folder.parentFile?.canRead() == true)
+
+    private fun toggleAll() {
+        if (selected.size == rows.size) selected.clear()
+        else selected.addAll(rows.map { it.path })
+        show()
+    }
+
     private fun showButtons() {
         buttons.removeAllViews()
+        buttons.visibility = View.VISIBLE
         val open = archive
         val target = adding
         if (target != null) {
-            button(getString(R.string.add_n, selected.size), selected.isNotEmpty()) {
-                update(target, add = selected.toList())
-            }
-            button(getString(R.string.up), folder.parentFile?.canRead() == true) { goUp() }
-            button(getString(R.string.cancel)) { finishAdding(target) }
+            button(R.drawable.ic_close, getString(R.string.cancel)) { finishAdding(target) }
+            button(
+                R.drawable.ic_add,
+                counted(R.string.add, R.string.add_n),
+                enabled = selected.isNotEmpty(),
+                primary = true,
+            ) { update(target, add = selected.toList()) }
         } else if (open == null) {
-            button(getString(R.string.up), folder.parentFile?.canRead() == true) { goUp() }
-            button(getString(R.string.compress_n, selected.size), selected.isNotEmpty()) {
-                askNewArchive()
-            }
-            button(getString(R.string.select_all), rows.isNotEmpty()) {
-                if (selected.size == rows.size) selected.clear()
-                else selected.addAll(rows.map { it.path })
-                show()
-            }
+            button(
+                R.drawable.ic_select,
+                getString(R.string.select_all),
+                enabled = rows.isNotEmpty(),
+            ) { toggleAll() }
+            button(
+                R.drawable.ic_archive,
+                counted(R.string.compress, R.string.compress_n),
+                enabled = selected.isNotEmpty(),
+                primary = true,
+            ) { askNewArchive() }
         } else {
-            val label = if (selected.isEmpty()) getString(R.string.extract_all)
-            else getString(R.string.extract_n, selected.size)
-            button(label) { askDestination(open) }
+            button(
+                R.drawable.ic_extract,
+                counted(R.string.extract_all, R.string.extract_n),
+                primary = true,
+            ) { askDestination(open) }
             if (editable(open)) {
-                button(getString(R.string.add_files)) { startAdding(open) }
-                button(getString(R.string.delete_n, selected.size), selected.isNotEmpty()) {
-                    confirmDelete(open)
-                }
+                button(R.drawable.ic_add, getString(R.string.add_files)) { startAdding(open) }
+                button(
+                    R.drawable.ic_delete,
+                    counted(R.string.delete, R.string.delete_n),
+                    enabled = selected.isNotEmpty(),
+                    danger = true,
+                ) { confirmDelete(open) }
             }
-            button(getString(R.string.test)) {
+            button(R.drawable.ic_check, getString(R.string.test)) {
                 startJob(job("test", open)) {}
             }
             if (open.listing.getString("format") == "kabs") {
-                button(getString(R.string.protect)) {
+                button(R.drawable.ic_more, getString(R.string.more)) { moreActions(open) }
+            }
+        }
+    }
+
+    private fun moreActions(open: OpenArchive) {
+        val names = arrayOf(getString(R.string.protect_long), getString(R.string.repair_long))
+        AlertDialog.Builder(this)
+            .setItems(names) { _, which ->
+                if (which == 0) {
                     startJob(
                         JSONObject().put("job", "protect")
                             .put("archive", open.file.path).put("percent", 5)
                     ) {}
+                } else {
+                    repair(open.file)
                 }
-                button(getString(R.string.repair)) { repair(open.file) }
             }
-            button(getString(R.string.close)) { closeArchive() }
-        }
+            .show()
     }
 
     private fun diskRows(): List<Row> =
         (folder.listFiles() ?: emptyArray())
             .filter { !it.name.startsWith(".") && it.path != adding?.file?.path }
             .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
-            .map { Row(it.name, it.path, it.isDirectory, if (it.isDirectory) 0 else it.length()) }
+            .map {
+                Row(
+                    it.name, it.path, it.isDirectory,
+                    if (it.isDirectory) 0 else it.length(), it.lastModified(),
+                )
+            }
 
     /** The direct children of the folder being shown inside the archive. */
     private fun archiveRows(open: OpenArchive): List<Row> {
@@ -291,6 +573,7 @@ class MainActivity : Activity() {
             found[name] = Row(
                 name, prefix + name, isDir || old?.isDir == true,
                 (old?.size ?: 0) + entry.getLong("size"),
+                entry.getLong("mtime") * 1000,
             )
         }
         return found.values.sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
@@ -626,6 +909,7 @@ class MainActivity : Activity() {
         // Set the listener afterwards so that the dialog stays until the job stops.
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { Native.cancel() }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        busy = true
 
         var running = true
         val poll = object : Runnable {
@@ -645,6 +929,12 @@ class MainActivity : Activity() {
                 if (isDestroyed) return@post
                 dialog.dismiss()
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                busy = false
+                if (themeChanged) {
+                    themeChanged = false
+                    recreate()
+                    return@post
+                }
                 if (reply.getBoolean("ok")) {
                     val report = reply.getJSONObject("report")
                     val warnings = report.getJSONArray("warnings")
@@ -697,23 +987,60 @@ class MainActivity : Activity() {
         else checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun requestAccess() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:$packageName"),
+                )
+            )
+        } else {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
+        }
+    }
+
+    private fun accessPanel(): LinearLayout {
+        val lock = ImageView(this).apply {
+            setImageResource(R.drawable.ic_lock)
+            imageTintList = ColorStateList.valueOf(colour(R.color.accent))
+        }
+        val text = label(16f).apply {
+            setText(R.string.access_needed)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(20))
+        }
+        val allow = TextView(this).apply {
+            setText(R.string.allow_access)
+            textSize = 16f
+            setTextColor(colour(R.color.on_accent))
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(14), dp(28), dp(14))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { requestAccess() }
+        }
+        touchable(allow, rounded(colour(R.color.accent), 14))
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(32), dp(32), dp(32), dp(32))
+            visibility = View.GONE
+            addView(lock, LinearLayout.LayoutParams(dp(56), dp(56)))
+            addView(text)
+            addView(allow, LinearLayout.LayoutParams(-2, -2))
+        }
+    }
+
     private fun showAccessRequest() {
         rows = emptyList()
         adapter.notifyDataSetChanged()
         title.setText(R.string.app_name)
-        subtitle.setText(R.string.access_needed)
-        buttons.removeAllViews()
-        button(getString(R.string.allow_access)) {
-            if (Build.VERSION.SDK_INT >= 30) {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:$packageName"),
-                    )
-                )
-            } else {
-                requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
-            }
-        }
+        subtitle.text = ""
+        back.visibility = View.GONE
+        list.visibility = View.GONE
+        empty.visibility = View.GONE
+        buttons.visibility = View.GONE
+        access.visibility = View.VISIBLE
     }
 }

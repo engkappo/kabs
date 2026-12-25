@@ -42,6 +42,12 @@ class ScreenTest {
         tap("OK")
     }
 
+    private fun changeTheme(name: String) {
+        checkNotNull(device.wait(Until.findObject(By.desc("Theme")), 20_000)).click()
+        tap(name)
+        device.waitForIdle()
+    }
+
     private fun picture(name: String) {
         shell("screencap -p ${downloads.path}/kabs-screens/$name.png")
     }
@@ -60,8 +66,8 @@ class ScreenTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
 
-        tap("📁 Download")
-        tap("📁 kabs-ui")
+        tap("Download")
+        tap("kabs-ui")
         tap("a.txt")
         tap("b.txt")
         tap("Compress (2)")
@@ -79,6 +85,11 @@ class ScreenTest {
 
         tap("a.txt")
         picture("archive-selected")
+        changeTheme("Dark")
+        // Still in the same archive, with the same file ticked.
+        waitFor("Delete (1)")
+        picture("archive-dark")
+        changeTheme("Light")
         tap("Delete (1)")
         tap("OK")
         done()

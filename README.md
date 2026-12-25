@@ -2,6 +2,8 @@
 
 An archiver for **Windows** and **Android**, written in Rust.
 
+![The start screen](docs/home.png)
+
 ![Browsing an archive](docs/browse.png)
 
 ![The same app in Arabic](docs/arabic.png)
@@ -31,6 +33,7 @@ access", which it needs to compress and extract your files.
 | Smaller archives | solid blocks, files grouped by type, x86 filter for programs, duplicate data stored once (content-defined chunking) |
 | Editing | add, replace and delete files inside `.kabs` and `.zip`, also encrypted or split ones |
 | Languages | English and Arabic (right to left) on Windows and Android |
+| Themes | light (the default), dark, or whatever the system uses, on both apps |
 | Safety | BLAKE3 checksum on every block, Reed-Solomon **recovery record** that repairs damaged archives |
 | Privacy | XChaCha20-Poly1305 with an Argon2id key; file names are encrypted too |
 | Extras | split volumes, self-extracting `.exe`, exclude patterns, multi-core, codec benchmark, Arabic file names |

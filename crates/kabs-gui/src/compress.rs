@@ -3,10 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
+use egui_phosphor::regular as icons;
 use kabs_core::{Codec, CompressOptions, Format, Job};
 
-use crate::lang::{button_text, colored, heading, shaped, sized, weak, Lang};
+use crate::lang::{colored, shaped, weak, Lang};
+use crate::theme::palette;
 use crate::util::size;
+use crate::widgets::{action, card, file_icon, header, tool_small, Kind};
 
 const FORMATS: [Format; 6] = [
     Format::Kabs,
@@ -141,56 +144,72 @@ impl Form {
         )
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, lang: Lang) -> Action {
-        let mut action = Action::None;
-        lang.row(ui, |ui| {
-            let back = button_text(ui, lang.t("< Back", "رجوع"));
-            if ui.button(back).clicked() {
-                action = Action::Back;
-            }
-            ui.label(heading(ui, lang.t("New archive", "أرشيف جديد")));
-        });
-        ui.separator();
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
+    pub fn show(&mut self, ui: &mut egui::Ui, lang: &mut Lang) -> Action {
+        let mut out = Action::None;
+        if header(ui, lang, lang.t("New archive", "أرشيف جديد"), "") {
+            out = Action::Back;
+        }
+        let lang = *lang;
+        // The main button stays in view however far the options scroll.
+        egui::Panel::bottom("compress_bar")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8)))
+            .show_separator_line(false)
             .show(ui, |ui| {
-                ui.with_layout(lang.column(), |ui| {
-                    self.input_list(ui, lang);
-                    ui.separator();
-                    self.options_form(ui, lang);
-                    ui.add_space(8.0);
+                let size = egui::vec2(ui.available_width(), 36.0);
+                // Filled from the far end, where a dialog's main button goes.
+                let layout = if lang.rtl() {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                } else {
+                    egui::Layout::right_to_left(egui::Align::Center)
+                };
+                ui.allocate_ui_with_layout(size, layout, |ui| {
                     let mismatch = self.password != self.repeat;
+                    let ready =
+                        !self.inputs.is_empty() && !self.output.trim().is_empty() && !mismatch;
+                    let label = lang.t("Compress now", "ابدأ الضغط");
+                    if action(ui, icons::PACKAGE, label, ready, Kind::Primary).clicked() {
+                        let (job, sfx) = self.job();
+                        out = Action::Start(Box::new(job), sfx);
+                    }
                     if mismatch {
                         let text =
                             lang.t("The passwords do not match.", "كلمتا المرور غير متطابقتين.");
-                        ui.label(colored(ui, text, ui.visuals().warn_fg_color));
-                    }
-                    let ready =
-                        !self.inputs.is_empty() && !self.output.trim().is_empty() && !mismatch;
-                    let button = egui::Button::new(sized(ui, lang.t("Compress", "ضغط"), 18.0));
-                    if ui.add_enabled(ready, button).clicked() {
-                        let (job, sfx) = self.job();
-                        action = Action::Start(Box::new(job), sfx);
+                        let colour = ui.visuals().error_fg_color;
+                        ui.label(colored(ui, text, colour));
                     }
                 });
             });
-        action
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                card(ui, lang, |ui| self.input_list(ui, lang));
+                card(ui, lang, |ui| self.main_options(ui, lang));
+                self.advanced_card(ui, lang);
+            });
+        out
+    }
+
+    fn advanced_card(&mut self, ui: &mut egui::Ui, lang: Lang) {
+        card(ui, lang, |ui| {
+            let title = lang.t("Advanced options", "خيارات متقدمة");
+            egui::CollapsingHeader::new(shaped(ui, title))
+                .id_salt("advanced")
+                .show(ui, |ui| {
+                    ui.with_layout(lang.column(), |ui| self.advanced_options(ui, lang));
+                });
+        });
     }
 
     fn input_list(&mut self, ui: &mut egui::Ui, lang: Lang) {
         lang.row(ui, |ui| {
-            if ui
-                .button(button_text(ui, lang.t("Add files", "إضافة ملفات")))
-                .clicked()
-            {
+            let files = lang.t("Add files", "إضافة ملفات");
+            if action(ui, icons::FILE_PLUS, files, true, Kind::Normal).clicked() {
                 if let Some(files) = rfd::FileDialog::new().pick_files() {
                     self.add(files);
                 }
             }
-            if ui
-                .button(button_text(ui, lang.t("Add folder", "إضافة مجلد")))
-                .clicked()
-            {
+            let folder = lang.t("Add folder", "إضافة مجلد");
+            if action(ui, icons::FOLDER_PLUS, folder, true, Kind::Normal).clicked() {
                 if let Some(folders) = rfd::FileDialog::new().pick_folders() {
                     self.add(folders);
                 }
@@ -201,15 +220,19 @@ impl Form {
         let mut remove = None;
         egui::ScrollArea::vertical()
             .id_salt("inputs")
-            .max_height(130.0)
+            .max_height(120.0)
             .show(ui, |ui| {
                 for (i, (path, note)) in self.inputs.iter().enumerate() {
                     lang.row(ui, |ui| {
-                        let hint = lang.t("Remove", "إزالة");
-                        if ui.small_button("x").on_hover_text(hint).clicked() {
+                        if tool_small(ui, icons::X, lang.t("Remove", "إزالة")).clicked() {
                             remove = Some(i);
                         }
-                        ui.label(shaped(ui, &path.to_string_lossy()));
+                        let name = path.to_string_lossy();
+                        let icon = egui::RichText::new(file_icon(&name, note.is_empty()))
+                            .size(20.0)
+                            .color(palette(ui).accent);
+                        ui.label(icon);
+                        ui.label(shaped(ui, &name));
                         let note = if note.is_empty() {
                             lang.t("folder", "مجلد")
                         } else {
@@ -225,14 +248,13 @@ impl Form {
         }
     }
 
-    fn options_form(&mut self, ui: &mut egui::Ui, lang: Lang) {
+    /// What nearly everyone needs: name, format, level and password.
+    fn main_options(&mut self, ui: &mut egui::Ui, lang: Lang) {
         lang.field(ui, lang.t("Save as", "حفظ باسم"), |ui| {
             let field = egui::TextEdit::singleline(&mut self.output).desired_width(430.0);
             self.named |= ui.add(field).changed();
-            if ui
-                .button(button_text(ui, lang.t("Browse", "استعراض")))
-                .clicked()
-            {
+            let browse = lang.t("Browse", "استعراض");
+            if action(ui, icons::FOLDER_OPEN, browse, true, Kind::Normal).clicked() {
                 if let Some(path) = rfd::FileDialog::new().save_file() {
                     self.output = path.to_string_lossy().into_owned();
                     self.named = true;
@@ -255,6 +277,34 @@ impl Form {
             ui.label(shaped(ui, lang.t(en, ar)));
         });
 
+        if !matches!(
+            self.options.format,
+            Format::Kabs | Format::Zip | Format::SevenZ
+        ) {
+            self.password.clear();
+            self.repeat.clear();
+            return;
+        }
+        lang.field(ui, lang.t("Password", "كلمة المرور"), |ui| {
+            let hint = shaped(ui, lang.t("optional", "اختياري"));
+            let field = egui::TextEdit::singleline(&mut self.password)
+                .password(true)
+                .hint_text(hint);
+            ui.add(field);
+        });
+        // Asked for only once there is something to repeat.
+        if !self.password.is_empty() || !self.repeat.is_empty() {
+            lang.field(
+                ui,
+                lang.t("Repeat password", "تأكيد كلمة المرور"),
+                |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.repeat).password(true));
+                },
+            );
+        }
+    }
+
+    fn advanced_options(&mut self, ui: &mut egui::Ui, lang: Lang) {
         let kabs = self.options.format == Format::Kabs;
         if kabs {
             lang.field(ui, lang.t("Method", "الطريقة"), |ui| {
@@ -270,25 +320,6 @@ impl Form {
                         }
                     });
             });
-        }
-
-        if matches!(
-            self.options.format,
-            Format::Kabs | Format::Zip | Format::SevenZ
-        ) {
-            lang.field(ui, lang.t("Password", "كلمة المرور"), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
-            });
-            lang.field(
-                ui,
-                lang.t("Repeat password", "تأكيد كلمة المرور"),
-                |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.repeat).password(true));
-                },
-            );
-        } else {
-            self.password.clear();
-            self.repeat.clear();
         }
 
         lang.field(ui, lang.t("Leave out", "استثناء"), |ui| {
