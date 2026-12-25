@@ -686,7 +686,14 @@ mod rar {
                     sink.put(&normalized, true, &mut io::empty())?;
                     open = file.skip().map_err(|e| error(e, password))?;
                 } else if selected(&normalized, sink.selection) {
-                    open = file.extract_to(&temp).map_err(|e| error(e, password))?;
+                    // A wrong password shows up only as a failed checksum.
+                    let encrypted = file.entry().is_encrypted();
+                    open = file
+                        .extract_to(&temp)
+                        .map_err(|e| match error(e, password) {
+                            Error::Other(_) if encrypted => Error::WrongPassword,
+                            other => other,
+                        })?;
                     let meta = fs::symlink_metadata(&temp)?;
                     if meta.is_file() {
                         sink.put(&normalized, false, &mut File::open(&temp)?)?;
