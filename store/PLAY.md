@@ -29,8 +29,8 @@ to everyone
 ([Google's rule](https://support.google.com/googleplay/android-developer/answer/14151465)).
 An **organization** account is not asked to, but needs a D-U-N-S number.
 
-The developer name is **TechSense**. If TechSense is a registered company, open
-an organization account; if not, a personal account can still show that name.
+The developer name is **TechSense Software** (a personal account, opened on
+26 December 2026).
 
 The listing shows a contact email. Use an address you are happy to make public.
 

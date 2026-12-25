@@ -22,4 +22,4 @@
 
 الشيفرة المصدرية: github.com/engkappo/kabs
 
-الناشر: TechSense
+الناشر: TechSense Software

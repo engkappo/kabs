@@ -22,4 +22,4 @@ SIMPLE AND PRIVATE
 
 Source code: github.com/engkappo/kabs
 
-Published by TechSense.
+Published by TechSense Software.
