@@ -265,7 +265,7 @@ pub(crate) fn update(path: &Path, changes: Changes<'_>, progress: &Progress) -> 
     }
     Ok(Report {
         message: format!(
-            "Updated {}: {added} files added, {removed} removed or replaced",
+            "Updated {}: added {added}, removed or replaced {removed}",
             base.file_name().unwrap_or_default().to_string_lossy()
         ),
         files: written.files,

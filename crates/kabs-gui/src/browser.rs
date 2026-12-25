@@ -259,11 +259,20 @@ impl Browser {
             }
             let parts: Vec<&str> = self.folder.split('/').collect();
             for (i, part) in parts.iter().enumerate() {
-                ui.weak(if lang.rtl() {
-                    icons::CARET_LEFT
-                } else {
-                    icons::CARET_RIGHT
-                });
+                // Painted, so that the arrow sits level with the words.
+                let size = egui::vec2(14.0, ui.spacing().interact_size.y);
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    if lang.rtl() {
+                        icons::CARET_LEFT
+                    } else {
+                        icons::CARET_RIGHT
+                    },
+                    egui::FontId::proportional(13.0),
+                    palette(ui).muted,
+                );
                 if i + 1 == parts.len() {
                     ui.label(shaped(ui, part));
                 } else if ui.link(shaped(ui, part)).clicked() {

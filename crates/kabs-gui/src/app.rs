@@ -159,13 +159,21 @@ impl App {
                         return;
                     }
                     report.message = self.summary_of(&job, &report);
+                    // "30 B -> 2.9 MB" would only puzzle after adding one file.
+                    if matches!(*job, Job::Update { .. }) {
+                        report.bytes_in = 0;
+                    }
                     self.result = Some(Ok(report));
-                    // Read an edited archive again to show what is in it now.
-                    if let Job::Update {
-                        archive, password, ..
-                    } = *job
-                    {
-                        self.task = Some(Task::list(ctx, archive, password));
+                    match *job {
+                        // Read an edited archive again to show what is in it now.
+                        Job::Update {
+                            archive, password, ..
+                        } => self.task = Some(Task::list(ctx, archive, password)),
+                        // Carry on with the repaired copy.
+                        Job::Repair { output, .. } => {
+                            self.task = Some(Task::list(ctx, output, None));
+                        }
+                        _ => {}
                     }
                 }
                 Err(Error::PasswordRequired) => {
@@ -204,9 +212,12 @@ impl App {
             Error::Io(detail) => format!("خطأ في قراءة أو كتابة الملف: {detail}"),
             Error::Other(detail) => format!("تعذر إتمام العملية: {detail}"),
         };
+        // The core words its advice for the command line; here it is a button.
         match self.lang {
-            Lang::En => error.to_string(),
-            Lang::Ar => ar,
+            Lang::En => error
+                .to_string()
+                .replace("try `repair`", "use More > Repair archive"),
+            Lang::Ar => ar.replace("try `repair`", "المزيد ثم إصلاح الأرشيف"),
         }
     }
 
@@ -727,7 +738,11 @@ impl eframe::App for App {
             };
             self.start(&ctx, title, job);
         }
-        if self.task.is_some() {
+        // Windows can put the window on screen after the first picture was drawn,
+        // which leaves it white until the pointer moves over it. This happens when
+        // the program starts without focus, so keep drawing for a moment.
+        let starting = ctx.input(|i| i.time) < 2.0;
+        if self.task.is_some() || starting {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
 

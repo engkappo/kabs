@@ -443,7 +443,7 @@ pub(crate) fn update_zip(path: &Path, changes: Changes<'_>, progress: &Progress)
     let added = new.iter().filter(|f| !f.is_dir).count();
     Ok(Report {
         message: format!(
-            "Updated {}: {added} files added, {removed} removed or replaced",
+            "Updated {}: added {added}, removed or replaced {removed}",
             path.file_name().unwrap_or_default().to_string_lossy()
         ),
         files: added as u64,
