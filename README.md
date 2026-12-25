@@ -8,6 +8,11 @@ An archiver for **Windows** and **Android**, written in Rust.
 
 ![The same app in Arabic](docs/arabic.png)
 
+<p>
+  <img src="docs/android-light.png" alt="Kabs on Android, light theme" width="260">
+  <img src="docs/android-dark.png" alt="Kabs on Android, dark theme" width="260">
+</p>
+
 ## Download
 
 Get the latest build from the [Releases page](https://github.com/engkappo/kabs/releases/latest).

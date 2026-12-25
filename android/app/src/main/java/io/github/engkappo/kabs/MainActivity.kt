@@ -219,6 +219,9 @@ class MainActivity : Activity() {
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
     }
 
+    /** Lines start at the reading side, even a Latin name on an Arabic screen. */
+    private fun TextView.atStart() = apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
+
     private fun buildLayout() {
         shownNight = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         back = iconButton(R.drawable.ic_back, R.string.back) { goUp() }
@@ -234,8 +237,8 @@ class MainActivity : Activity() {
         val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), 0, dp(8), 0)
-            addView(title)
-            addView(subtitle)
+            addView(title.atStart())
+            addView(subtitle.atStart())
         }
         val top = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -376,8 +379,8 @@ class MainActivity : Activity() {
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), 0, dp(8), 0)
-            addView(views.name)
-            addView(views.detail)
+            addView(views.name.atStart())
+            addView(views.detail.atStart())
         }
         return LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
