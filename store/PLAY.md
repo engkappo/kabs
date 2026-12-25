@@ -10,7 +10,7 @@ were checked on 26 December 2026; Play Console has the current ones.
 | App bundle (`.aab`), targeting Android 16 (API 36) | the `play-bundle` download of a successful "Build" run on GitHub |
 | App icon 512 × 512 | `store/icon-512.png` |
 | Feature graphic 1024 × 500 | `store/feature-1024x500.png` |
-| Phone screenshots | the `android-screens` download of the same run |
+| Phone screenshots | `store/screenshots/` |
 | Name and descriptions, English and Arabic | `store/listing/` |
 | Privacy policy address | <https://github.com/engkappo/kabs/blob/main/PRIVACY.md> |
 
