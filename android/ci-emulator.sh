@@ -53,6 +53,7 @@ adb shell am start -W -a android.intent.action.VIEW \
 sleep 8
 adb exec-out screencap -p > screens/arabic.png
 
-adb logcat -d > screens/logcat.txt
+# Reading the log has failed once on a healthy run, so try a second time.
+adb logcat -d > screens/logcat.txt || { sleep 5; adb logcat -d > screens/logcat.txt; }
 if grep -E "FATAL EXCEPTION|UnsatisfiedLinkError" screens/logcat.txt; then exit 1; fi
 adb shell pidof "$pkg"
