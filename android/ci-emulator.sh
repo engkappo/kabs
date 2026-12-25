@@ -12,6 +12,10 @@ demo battery -e level 100 -e plugged false
 
 gradle -p android connectedDebugAndroidTest
 
+# The emulator can drop off adb for a moment when Gradle has finished with it.
+adb reconnect offline || true
+timeout 180 adb wait-for-device
+
 # Screenshots the screen test left behind.
 mkdir -p screens
 adb pull /sdcard/Download/kabs-screens/. screens/ || true
