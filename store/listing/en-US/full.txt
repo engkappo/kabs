@@ -21,3 +21,5 @@ SIMPLE AND PRIVATE
 • No ads, no accounts, no tracking, no internet permission
 
 Source code: github.com/engkappo/kabs
+
+Published by TechSense.

@@ -2,7 +2,7 @@
 
 Last updated: 26 December 2026
 
-This policy covers Kabs for Android and for Windows, published by engkappo.
+This policy covers Kabs for Android and for Windows, published by TechSense.
 
 ## What Kabs collects
 
@@ -42,7 +42,7 @@ are published on this page.
 
 آخر تحديث: ٢٦ ديسمبر ٢٠٢٦
 
-تشمل هذه السياسة تطبيق كبس على أندرويد وويندوز، وناشره engkappo.
+تشمل هذه السياسة تطبيق كبس على أندرويد وويندوز، وناشره TechSense.
 
 ## ما الذي يجمعه كبس
 

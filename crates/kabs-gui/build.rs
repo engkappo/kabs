@@ -7,6 +7,7 @@ fn main() {
         resource.set_icon("../../assets/kabs.ico");
         resource.set("ProductName", "Kabs");
         resource.set("FileDescription", "Kabs archiver");
+        resource.set("CompanyName", "TechSense");
         resource
             .compile()
             .expect("could not compile the Windows resource");

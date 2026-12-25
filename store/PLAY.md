@@ -29,12 +29,16 @@ to everyone
 ([Google's rule](https://support.google.com/googleplay/android-developer/answer/14151465)).
 An **organization** account is not asked to, but needs a D-U-N-S number.
 
+The developer name is **TechSense**. If TechSense is a registered company, open
+an organization account; if not, a personal account can still show that name.
+
 The listing shows a contact email. Use an address you are happy to make public.
 
 ### 2. Create the app
 
 App, free. The package name `io.github.engkappo.kabs` comes from the bundle and
-can never be changed after the first upload.
+can never be changed after the first upload. It is based on the GitHub account
+rather than on TechSense because TechSense has no web domain.
 
 ### 3. Choose the signing key (at the first release)
 

@@ -11,7 +11,7 @@
 AppId={{7C0B5D1E-3C7A-4E5B-9B1B-6B0C6E2D4A91}
 AppName=Kabs
 AppVersion={#AppVersion}
-AppPublisher=engkappo
+AppPublisher=TechSense
 AppPublisherURL=https://github.com/engkappo/kabs
 DefaultDirName={autopf}\Kabs
 DefaultGroupName=Kabs

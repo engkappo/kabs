@@ -35,7 +35,7 @@
     <string name="repair_long">Repair archive</string>
     <string name="about">About</string>
     <string name="privacy_policy">Privacy policy</string>
-    <string name="about_text">Kabs does not collect or send any data, and has no internet permission. Your files and passwords stay on your device.\n\nRAR extraction uses UnRAR by Alexander Roshal. UnRAR code may not be used to recreate the RAR compression algorithm.</string>
+    <string name="about_text">Published by TechSense.\n\nKabs does not collect or send any data, and has no internet permission. Your files and passwords stay on your device.\n\nRAR extraction uses UnRAR by Alexander Roshal. UnRAR code may not be used to recreate the RAR compression algorithm.</string>
     <string name="extract_all">Extract all</string>
     <string name="extract_n">Extract (%1$d)</string>
     <string name="extract_to">Extract to</string>

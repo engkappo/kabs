@@ -2,6 +2,8 @@
 
 An archiver for **Windows** and **Android**, written in Rust.
 
+Published by TechSense.
+
 ![The start screen](docs/home.png)
 
 ![Browsing an archive](docs/browse.png)

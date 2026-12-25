@@ -418,6 +418,9 @@ impl App {
                 "أو اسحب الملفات إلى أي مكان في هذه النافذة.",
             );
             ui.label(weak(ui, hint));
+            ui.add_space(14.0);
+            let publisher = concat!("Kabs ", env!("CARGO_PKG_VERSION"), "  ·  TechSense");
+            ui.label(weak(ui, publisher));
         });
 
         match chosen {
