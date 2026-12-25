@@ -1,0 +1,14 @@
+[package]
+name = "kabs-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
+kabs-core = { version = "0.1.0", path = "../kabs-core", features = ["unrar"] }
+rfd = "0.18.0"
+
+[build-dependencies]
+winresource = "0.1.34"

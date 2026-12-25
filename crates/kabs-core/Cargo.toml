@@ -1,0 +1,34 @@
+[package]
+name = "kabs-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+argon2 = "0.6.0"
+blake3 = "1.8.9"
+brotli = "9.1.6"
+bzip2 = "0.6.1"
+chacha20poly1305 = "0.11.0"
+fastcdc = "5.0.0"
+flate2 = "1.1.11"
+getrandom = "0.4.4"
+globset = "0.4.22"
+liblzma = "0.4.9"
+postcard = { version = "1.2.0", features = ["use-std"] }
+reed-solomon-simd = "3.1.0"
+serde = { version = "1.0.230", features = ["derive"] }
+sevenz-rust2 = "0.30.0"
+tar = "0.4.47"
+unrar = { version = "0.5.8", optional = true }
+walkdir = "3.1.1"
+zip = "9.10.1"
+zstd = "0.14.6"
+
+[features]
+unrar = ["dep:unrar"]
+
+[dev-dependencies]
+tempfile = "3.27.0"
+zip = "9.10.1"

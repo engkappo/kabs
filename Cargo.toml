@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/kabs-core", "crates/kabs-cli", "crates/kabs-gui", "crates/kabs-android"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/engkappo/kabs"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

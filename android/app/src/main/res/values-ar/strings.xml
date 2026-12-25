@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="allow_access">السماح بالوصول إلى الملفات</string>
+    <string name="access_needed">يحتاج كبس إلى الوصول إلى ملفاتك لضغطها وفك ضغطها.</string>
+    <string name="up">للأعلى</string>
+    <string name="select_all">تحديد الكل</string>
+    <string name="compress_n">ضغط (%1$d)</string>
+    <string name="new_archive">أرشيف جديد</string>
+    <string name="name">الاسم</string>
+    <string name="format">الصيغة</string>
+    <string name="level">مستوى الضغط</string>
+    <string name="password">كلمة المرور</string>
+    <string name="password_optional">كلمة المرور (اختياري)</string>
+    <string name="recovery">سجل الاسترداد</string>
+    <string name="split">تقسيم إلى أجزاء</string>
+    <string name="none">بدون</string>
+    <string name="extract_all">فك الكل</string>
+    <string name="extract_n">فك المحدد (%1$d)</string>
+    <string name="extract_to">فك الضغط إلى</string>
+    <string name="test">فحص</string>
+    <string name="protect">حماية</string>
+    <string name="repair">إصلاح</string>
+    <string name="close">إغلاق</string>
+    <string name="ok">موافق</string>
+    <string name="cancel">إلغاء</string>
+    <string name="working">جارٍ العمل</string>
+    <string name="done">تم</string>
+    <string name="failed">حدث خطأ</string>
+    <string name="wrong_password">كلمة المرور غير صحيحة.</string>
+    <string name="encrypted">مشفر</string>
+    <string name="archive_info">%1$d عنصر · %2$s بعد الفك · %3$s على القرص</string>
+    <string-array name="levels">
+        <item>تخزين فقط</item>
+        <item>الأسرع</item>
+        <item>سريع</item>
+        <item>عادي</item>
+        <item>أقصى</item>
+        <item>فائق</item>
+    </string-array>
+</resources>

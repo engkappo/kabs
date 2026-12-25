@@ -1,0 +1,8 @@
+# Only matters when building with the GNU toolchain on Windows: the RAR
+# library needs the registry and crypto functions from advapi32.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-arg=-ladvapi32"]
+
+# Link the C runtime statically so the programs need no extra DLLs.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,141 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --release --workspace --all-targets --features kabs-core/unrar -- -D warnings
+      - run: cargo test --release --workspace --features kabs-core/unrar
+      - run: cargo build --release -p kabs-cli -p kabs-gui
+
+      - name: Package the installer and a portable zip
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Qp "/DAppVersion=$version" installer\kabs.iss
+          Compress-Archive -DestinationPath "dist\Kabs-$version-windows-portable.zip" -Path target\release\kabs.exe, target\release\kabs-gui.exe, LICENSE, THIRD-PARTY.md
+
+      - name: Install, use and uninstall
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem dist\*-setup.exe)[0].FullName
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup failed: $($p.ExitCode)" }
+          $app = "$env:LOCALAPPDATA\Programs\Kabs"
+          & "$app\kabs.exe" --version
+          & "$app\kabs.exe" a smoke.kabs crates --recovery 5 -p pw
+          & "$app\kabs.exe" t smoke.kabs -p pw
+          & "$app\kabs.exe" x smoke.kabs -p pw -o smoke-out
+          if (-not (Test-Path smoke-out\crates\kabs-core\src\lib.rs)) { throw 'extraction is incomplete' }
+          & "$app\kabs.exe" sfx smoke.kabs smoke-sfx.exe
+          if (-not (Test-Path 'HKCU:\Software\Classes\Kabs.Archive\shell\open\command')) { throw 'file association missing' }
+          if (-not (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\KabsCompress\command')) { throw 'right-click entry missing' }
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          Start-Sleep -Seconds 5
+          if (Test-Path "$app\kabs.exe") { throw 'uninstall left the program behind' }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      KABS_KEYSTORE_PASSWORD: ${{ secrets.KABS_KEYSTORE_PASSWORD }}
+      KABS_KEY_ALIAS: ${{ secrets.KABS_KEY_ALIAS }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - name: Build the native library
+        run: cargo ndk --platform 26 -t arm64-v8a -t armeabi-v7a -t x86_64 -o android/app/src/main/jniLibs build --release -p kabs-android
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.11.1"
+      - name: Use the private signing key when one is configured
+        env:
+          KEYSTORE: ${{ secrets.KABS_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/kabs.jks"
+            echo "KABS_KEYSTORE_FILE=$RUNNER_TEMP/kabs.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Build the APK
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          gradle -p android assembleRelease "-PkabsVersion=$version"
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/Kabs-$version-android.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: dist/*
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          script: bash android/ci-emulator.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-screens
+          path: screens/
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "{windows,android}"
+          path: dist
+          merge-multiple: true
+      - name: Publish the downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Kabs ${GITHUB_REF_NAME#v}" --generate-notes

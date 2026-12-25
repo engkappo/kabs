@@ -1,0 +1,18 @@
+[package]
+name = "kabs-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "kabs"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+kabs-core = { version = "0.1.0", path = "../kabs-core", features = ["unrar"] }
+rpassword = "8.0.0"
+
+[build-dependencies]
+winresource = "0.1.34"

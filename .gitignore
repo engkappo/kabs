@@ -1,0 +1,10 @@
+/target/
+/dist/
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+/screens/
+*.part
+*.jks
+*.keystore

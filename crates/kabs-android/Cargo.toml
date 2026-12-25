@@ -1,0 +1,19 @@
+[package]
+name = "kabs-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "kabs_android"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["rar"]
+rar = ["kabs-core/unrar"]
+
+[dependencies]
+jni = "0.22.5"
+serde_json = "1.0.157"
+kabs-core = { version = "0.1.0", path = "../kabs-core" }
