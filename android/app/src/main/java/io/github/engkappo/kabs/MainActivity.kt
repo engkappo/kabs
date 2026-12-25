@@ -44,10 +44,14 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import kotlin.concurrent.thread
+
+private const val PRIVACY_URL = "https://github.com/engkappo/kabs/blob/main/PRIVACY.md"
 
 private val ARCHIVE_ENDINGS = listOf(
     ".kabs", ".kabs.001", ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".xz", ".txz",
@@ -154,6 +158,26 @@ class MainActivity : Activity() {
     }
 
     private var shownNight = 0
+    private var backWatcher: OnBackInvokedCallback? = null
+
+    /**
+     * Android 13 and later ask beforehand who handles "back" instead of calling
+     * onBackPressed. Claim it only while there is somewhere to go up to.
+     */
+    private fun watchBack(needed: Boolean) {
+        if (Build.VERSION.SDK_INT < 33) return
+        val watcher = backWatcher
+        if (needed && watcher == null) {
+            backWatcher = OnBackInvokedCallback { goUp() }.also {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, it,
+                )
+            }
+        } else if (!needed && watcher != null) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(watcher)
+            backWatcher = null
+        }
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -439,6 +463,22 @@ class MainActivity : Activity() {
                     recreate()
                 }
             }
+            .setNeutralButton(R.string.about) { _, _ -> about() }
+            .show()
+    }
+
+    /** Version, what happens to your data, and the licence RAR support asks for. */
+    private fun about() {
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
+        AlertDialog.Builder(this)
+            .setTitle("${getString(R.string.app_name)} $version")
+            .setMessage(R.string.about_text)
+            .setPositiveButton(R.string.ok, null)
+            .setNeutralButton(R.string.privacy_policy) { _, _ ->
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL)))
+                }
+            }
             .show()
     }
 
@@ -467,6 +507,7 @@ class MainActivity : Activity() {
             subtitle.text = info
         }
         back.visibility = if (canGoUp()) View.VISIBLE else View.GONE
+        watchBack(canGoUp())
         list.visibility = View.VISIBLE
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         adapter.notifyDataSetChanged()
@@ -1041,6 +1082,7 @@ class MainActivity : Activity() {
         title.setText(R.string.app_name)
         subtitle.text = ""
         back.visibility = View.GONE
+        watchBack(false)
         list.visibility = View.GONE
         empty.visibility = View.GONE
         buttons.visibility = View.GONE

@@ -94,17 +94,31 @@ jobs:
             echo "$KEYSTORE" | base64 -d > "$KABS_KEYSTORE_FILE"
           fi
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          gradle --no-daemon -p android assembleRelease "-PkabsVersion=$version"
+          gradle --no-daemon -p android assembleRelease bundleRelease "-PkabsVersion=$version"
           mkdir -p dist
           apk="dist/Kabs-$version-android.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$apk"
           # Show which certificate signed it.
           signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           "$signer" verify --print-certs "$apk" | grep -E "DN|SHA-256"
+          # The app bundle is what Google Play takes; it stays out of the public release.
+          mkdir -p play
+          cp android/app/build/outputs/bundle/release/app-release.aab "play/Kabs-$version-play.aab"
+          # Google Play requires 64-bit libraries to work with 16 KB memory pages.
+          for abi in arm64-v8a x86_64; do
+            lib="android/app/src/main/jniLibs/$abi/libkabs_android.so"
+            aligns=$(readelf -lW "$lib" | awk '$1 == "LOAD" {print $NF}' | sort -u)
+            echo "$abi load alignment: $aligns"
+            test "$aligns" = "0x4000"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: android
           path: dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: play-bundle
+          path: play/*
       - name: Allow the emulator to use hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -113,7 +127,8 @@ jobs:
       - name: Test on an Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 36
+          target: google_apis
           arch: x86_64
           profile: pixel_6
           script: bash android/ci-emulator.sh

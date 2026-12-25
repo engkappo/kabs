@@ -1,0 +1,23 @@
+Kabs is a free, open source archiver. It opens the formats you meet every day and has its own format for smaller, safer archives.
+
+OPEN AND EXTRACT
+ZIP, 7z, RAR, TAR, GZ, XZ, ZST, BZ2 and KABS archives, including password protected ones.
+
+COMPRESS
+Create KABS, ZIP, 7z, TAR.GZ, TAR.XZ or TAR.ZST archives, at six levels from store to ultra.
+
+PROTECT YOUR FILES
+• Strong password encryption
+• A recovery record that can repair a damaged KABS archive
+• Test an archive before you rely on it
+• Split large KABS archives into volumes
+
+EDIT ARCHIVES
+Add and delete files inside KABS and ZIP archives without unpacking them.
+
+SIMPLE AND PRIVATE
+• Light, dark and system themes
+• Arabic and English
+• No ads, no accounts, no tracking, no internet permission
+
+Source code: github.com/engkappo/kabs

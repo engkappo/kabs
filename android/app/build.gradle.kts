@@ -7,17 +7,17 @@ plugins {
 //   cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
 //     -o android/app/src/main/jniLibs build --release -p kabs-android
 
-val kabsVersion = (findProperty("kabsVersion") as String?) ?: "0.2.0"
+val kabsVersion = (findProperty("kabsVersion") as String?) ?: "0.2.1"
 val keystore: String? = System.getenv("KABS_KEYSTORE_FILE")
 
 android {
     namespace = "io.github.engkappo.kabs"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "io.github.engkappo.kabs"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         val (major, minor, patch) = kabsVersion.split(".").map { it.toInt() }
         versionCode = major * 10000 + minor * 100 + patch
         versionName = kabsVersion

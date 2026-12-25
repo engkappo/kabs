@@ -32,6 +32,9 @@
     <string name="storage">ذاكرة الجهاز</string>
     <string name="protect_long">إضافة سجل استرداد</string>
     <string name="repair_long">إصلاح الأرشيف</string>
+    <string name="about">حول التطبيق</string>
+    <string name="privacy_policy">سياسة الخصوصية</string>
+    <string name="about_text">كبس لا يجمع أي بيانات ولا يرسلها، وليس لديه إذن استخدام الإنترنت. ملفاتك وكلمات المرور تبقى على جهازك.\n\nفك ملفات RAR يستخدم UnRAR من تأليف Alexander Roshal. لا يجوز استخدام شيفرة UnRAR لإعادة إنشاء خوارزمية ضغط RAR.</string>
     <string name="extract_all">فك الكل</string>
     <string name="extract_n">فك المحدد (%1$d)</string>
     <string name="extract_to">فك الضغط إلى</string>

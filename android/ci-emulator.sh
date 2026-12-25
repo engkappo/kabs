@@ -2,6 +2,14 @@
 # Runs inside the CI emulator: native tests, then the release app itself.
 set -euxo pipefail
 
+# A tidy status bar, so that the screenshots can go on the store page.
+adb shell settings put global sysui_demo_allowed 1
+demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" >/dev/null; }
+demo enter
+demo clock -e hhmm 1000
+demo notifications -e visible false
+demo battery -e level 100 -e plugged false
+
 gradle -p android connectedDebugAndroidTest
 
 # Screenshots the screen test left behind.
@@ -13,10 +21,14 @@ adb install -r android/app/build/outputs/apk/release/app-release.apk
 adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow
 
 work=$(mktemp -d)
-printf 'hello from CI\n' > "$work/notes.txt"
-(cd "$work" && zip -q demo.zip notes.txt)
-adb push "$work/demo.zip" /sdcard/Download/demo.zip
-adb push "$work/notes.txt" /sdcard/Download/notes.txt
+mkdir -p "$work/trip/Photos"
+head -c 2400000 /dev/urandom > "$work/trip/Photos/Harbour.jpg"
+head -c 1800000 /dev/urandom > "$work/trip/Photos/Library.jpg"
+head -c 310000 /dev/urandom > "$work/trip/Tickets.pdf"
+printf 'Day 1: arrive and walk the corniche\n%.0s' {1..40} > "$work/trip/Itinerary.txt"
+printf 'item,cost\nhotel,1200\n%.0s' {1..60} > "$work/trip/Budget.csv"
+(cd "$work/trip" && zip -qr ../demo.zip .)
+adb push "$work/demo.zip" "/sdcard/Download/Trip.zip"
 
 adb logcat -c
 adb shell am start -W -n "$pkg/.MainActivity"
@@ -25,7 +37,7 @@ adb exec-out screencap -p > screens/files.png
 
 adb shell am force-stop "$pkg"
 adb shell am start -W -a android.intent.action.VIEW \
-  -d file:///sdcard/Download/demo.zip -t application/zip -n "$pkg/.MainActivity"
+  -d file:///sdcard/Download/Trip.zip -t application/zip -n "$pkg/.MainActivity"
 sleep 8
 adb exec-out screencap -p > screens/archive.png
 
@@ -33,7 +45,7 @@ adb exec-out screencap -p > screens/archive.png
 adb shell cmd locale set-app-locales "$pkg" --locales ar
 adb shell am force-stop "$pkg"
 adb shell am start -W -a android.intent.action.VIEW \
-  -d file:///sdcard/Download/demo.zip -t application/zip -n "$pkg/.MainActivity"
+  -d file:///sdcard/Download/Trip.zip -t application/zip -n "$pkg/.MainActivity"
 sleep 8
 adb exec-out screencap -p > screens/arabic.png
 

@@ -21,7 +21,7 @@ class ScreenTest {
     private val context = instrumentation.targetContext
     private val downloads =
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-    private val work = File(downloads, "kabs-ui")
+    private val work = File(downloads, "Work")
 
     private fun shell(command: String) {
         device.executeShellCommand(command)
@@ -58,7 +58,7 @@ class ScreenTest {
         shell("mkdir -p ${downloads.path}/kabs-screens")
         work.deleteRecursively()
         assertTrue("cannot create $work", work.mkdirs())
-        for (name in listOf("a.txt", "b.txt", "extra.txt")) {
+        for (name in listOf("Budget.csv", "Meeting notes.txt", "Photo list.txt")) {
             File(work, name).writeText("contents of $name\n".repeat(50))
         }
         context.startActivity(
@@ -67,41 +67,53 @@ class ScreenTest {
         )
 
         tap("Download")
-        tap("kabs-ui")
-        tap("a.txt")
-        tap("b.txt")
+        tap("Work")
+        // "Back" goes up one folder; it must not leave the app.
+        device.pressBack()
+        waitFor("Download")
+        tap("Work")
+        tap("Budget.csv")
+        tap("Meeting notes.txt")
         tap("Compress (2)")
         tap("OK")
         done()
-        assertTrue(File(work, "kabs-ui.kabs").isFile)
+        assertTrue(File(work, "Work.kabs").isFile)
 
-        tap("kabs-ui.kabs")
+        tap("Work.kabs")
         tap("Add files")
-        tap("extra.txt")
+        tap("Photo list.txt")
         picture("picker")
         tap("Add (1)")
         done()
-        waitFor("extra.txt")
+        waitFor("Photo list.txt")
 
-        tap("a.txt")
+        tap("Budget.csv")
         picture("archive-selected")
         changeTheme("Dark")
         // Still in the same archive, with the same file ticked.
         waitFor("Delete (1)")
         picture("archive-dark")
         changeTheme("Light")
+        checkNotNull(device.wait(Until.findObject(By.desc("Theme")), 20_000)).click()
+        tap("About")
+        waitFor("Privacy policy")
+        picture("about")
+        tap("OK")
         tap("Delete (1)")
         tap("OK")
         done()
-        assertTrue(device.wait(Until.gone(By.text("a.txt")), 20_000))
-        waitFor("b.txt")
+        assertTrue(device.wait(Until.gone(By.text("Budget.csv")), 20_000))
+        waitFor("Meeting notes.txt")
 
         tap("Extract all")
         tap("OK")
         done()
-        val out = File(work, "kabs-ui")
-        assertEquals(listOf("b.txt", "extra.txt"), out.list()?.sorted())
-        assertEquals(File(work, "extra.txt").readText(), File(out, "extra.txt").readText())
+        val out = File(work, "Work")
+        assertEquals(listOf("Meeting notes.txt", "Photo list.txt"), out.list()?.sorted())
+        assertEquals(File(work, "Photo list.txt").readText(), File(out, "Photo list.txt").readText())
+        // Out of the archive, back to the folder it is in.
+        device.pressBack()
+        waitFor("Select all")
         work.deleteRecursively()
     }
 }

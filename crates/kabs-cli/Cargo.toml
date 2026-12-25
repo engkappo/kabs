@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
-kabs-core = { version = "0.2.0", path = "../kabs-core", features = ["unrar"] }
+kabs-core = { version = "0.2.1", path = "../kabs-core", features = ["unrar"] }
 rpassword = "8.0.0"
 
 [build-dependencies]

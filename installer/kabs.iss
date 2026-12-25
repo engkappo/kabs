@@ -1,7 +1,7 @@
 ﻿; Inno Setup script. Build the programs first (cargo build --release), then:
-;   iscc /DAppVersion=0.2.0 installer\kabs.iss
+;   iscc /DAppVersion=0.2.1 installer\kabs.iss
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 #ifndef BinDir
   #define BinDir "..\target\release"

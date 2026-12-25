@@ -1951,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-android"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "jni",
  "kabs-core",
@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "kabs-core",
@@ -1970,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "argon2",
  "blake3",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-gui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "egui-phosphor",
