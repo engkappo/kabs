@@ -6,7 +6,9 @@
 mod app;
 mod browser;
 mod compress;
+mod lang;
 mod task;
+mod text;
 mod util;
 
 use std::path::PathBuf;

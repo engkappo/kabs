@@ -14,6 +14,11 @@
     <string name="recovery">سجل الاسترداد</string>
     <string name="split">تقسيم إلى أجزاء</string>
     <string name="none">بدون</string>
+    <string name="add_files">إضافة ملفات</string>
+    <string name="add_n">إضافة (%1$d)</string>
+    <string name="add_to">اختر الملفات لإضافتها إلى %1$s</string>
+    <string name="delete_n">حذف (%1$d)</string>
+    <string name="confirm_delete">حذف %1$d من العناصر المحددة من الأرشيف؟</string>
     <string name="extract_all">فك الكل</string>
     <string name="extract_n">فك المحدد (%1$d)</string>
     <string name="extract_to">فك الضغط إلى</string>

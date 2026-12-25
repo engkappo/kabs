@@ -6,6 +6,7 @@ use kabs_core::{BenchRow, Error, Job, Overwrite, Report};
 
 use crate::browser::{self, Browser};
 use crate::compress::{self, Form};
+use crate::lang::{button_text, colored, heading, shaped, sized, weak, Lang};
 use crate::task::{Done, Task};
 use crate::util::{folder_for, reveal, size};
 
@@ -48,6 +49,9 @@ pub struct App {
     pending_sfx: Option<PathBuf>,
     /// A job to start on the next frame.
     queued: Option<Job>,
+    lang: Lang,
+    /// Folder to return to when an edited archive is read again.
+    return_to: Option<String>,
 }
 
 fn extract_job(archive: PathBuf, dest: PathBuf, selection: Vec<String>, pw: Option<String>) -> Job {
@@ -71,6 +75,8 @@ impl App {
             result: None,
             pending_sfx: None,
             queued: None,
+            lang: Lang::load(),
+            return_to: None,
         };
         let ctx = &cc.egui_ctx;
         match start {
@@ -79,7 +85,8 @@ impl App {
             Start::Compress(paths) => app.compress(paths),
             Start::ExtractHere(archive) => {
                 let job = extract_job(archive.clone(), folder_for(&archive), Vec::new(), None);
-                app.task = Some(Task::job(ctx, "Extracting", job));
+                let title = app.lang.t("Extracting", "جارٍ فك الضغط");
+                app.task = Some(Task::job(ctx, title, job));
             }
             Start::SelfExtract(exe) => {
                 let dest = folder_for(&exe).to_string_lossy().into_owned();
@@ -116,7 +123,11 @@ impl App {
                 result,
             } => match result {
                 Ok(listing) => {
-                    self.screen = Screen::Browse(Box::new(Browser::new(path, password, listing)));
+                    let mut view = Browser::new(path, password, listing);
+                    if let Some(folder) = self.return_to.take() {
+                        view.enter(folder);
+                    }
+                    self.screen = Screen::Browse(Box::new(view));
                 }
                 Err(Error::PasswordRequired) => {
                     self.ask = Some(Ask {
@@ -125,7 +136,7 @@ impl App {
                     });
                 }
                 Err(Error::WrongPassword) => {
-                    self.result = Some(Err(Error::WrongPassword.to_string()));
+                    self.result = Some(Err(self.describe(&Error::WrongPassword)));
                     self.ask = Some(Ask {
                         password: String::new(),
                         retry: Retry::Open(path),
@@ -133,16 +144,24 @@ impl App {
                 }
                 Err(e) => {
                     // A damaged archive can still be repaired from here.
-                    self.result = Some(Err(e.to_string()));
+                    self.result = Some(Err(self.describe(&e)));
                     self.offer_repair(&path);
                 }
             },
             Done::Job(job, result) => match result {
-                Ok(report) => {
+                Ok(mut report) => {
                     if let (Some(exe), Some(archive)) = (self.pending_sfx.take(), &report.output) {
                         self.wrap_as_program(ctx, archive.clone(), exe);
-                    } else {
-                        self.result = Some(Ok(report));
+                        return;
+                    }
+                    report.message = self.summary_of(&job, &report);
+                    self.result = Some(Ok(report));
+                    // Read an edited archive again to show what is in it now.
+                    if let Job::Update {
+                        archive, password, ..
+                    } = *job
+                    {
+                        self.task = Some(Task::list(ctx, archive, password));
                     }
                 }
                 Err(Error::PasswordRequired) => {
@@ -151,15 +170,61 @@ impl App {
                         retry: Retry::Job(job),
                     });
                 }
+                Err(Error::WrongPassword) if matches!(*job, Job::Update { .. }) => {
+                    self.result = Some(Err(self.describe(&Error::WrongPassword)));
+                    self.ask = Some(Ask {
+                        password: String::new(),
+                        retry: Retry::Job(job),
+                    });
+                }
                 Err(e) => {
                     self.pending_sfx = None;
-                    self.result = Some(Err(e.to_string()));
+                    self.return_to = None;
+                    self.result = Some(Err(self.describe(&e)));
                 }
             },
             Done::Bench(result) => match result {
                 Ok(rows) => self.screen = Screen::Bench(rows),
-                Err(e) => self.result = Some(Err(e.to_string())),
+                Err(e) => self.result = Some(Err(self.describe(&e))),
             },
+        }
+    }
+
+    /// An error in the chosen language.
+    fn describe(&self, error: &Error) -> String {
+        let ar = match error {
+            Error::PasswordRequired => "هذا الأرشيف مشفر ويحتاج إلى كلمة المرور".to_string(),
+            Error::WrongPassword => "كلمة المرور خاطئة أو الأرشيف تالف".to_string(),
+            Error::Corrupt(detail) => format!("الأرشيف تالف: {detail}"),
+            Error::Cancelled => "تم الإلغاء".to_string(),
+            Error::Io(detail) => format!("خطأ في قراءة أو كتابة الملف: {detail}"),
+            Error::Other(detail) => format!("تعذر إتمام العملية: {detail}"),
+        };
+        match self.lang {
+            Lang::En => error.to_string(),
+            Lang::Ar => ar,
+        }
+    }
+
+    /// What a finished job did, in the chosen language.
+    fn summary_of(&self, job: &Job, report: &Report) -> String {
+        if self.lang == Lang::En {
+            return report.message.clone();
+        }
+        let name = report
+            .output
+            .as_deref()
+            .and_then(Path::file_name)
+            .unwrap_or_default()
+            .to_string_lossy();
+        match job {
+            Job::Compress { .. } => format!("تم إنشاء {name} ({} ملف)", report.files),
+            Job::Extract { .. } => format!("تم فك {} ملف إلى {name}", report.files),
+            Job::Test { .. } => format!("لا توجد أخطاء ({} ملف)", report.files),
+            Job::Update { .. } => format!("تم تحديث {name}"),
+            Job::Protect { .. } => "تمت إضافة سجل الاسترداد".to_string(),
+            Job::Repair { .. } => format!("تم إصلاح الأرشيف وحفظه باسم {name}"),
+            Job::Sfx { .. } => format!("تم إنشاء الملف التنفيذي {name}"),
         }
     }
 
@@ -170,7 +235,10 @@ impl App {
         }
         let answer = rfd::MessageDialog::new()
             .set_title("Kabs")
-            .set_description("This archive looks damaged. Try to repair it?")
+            .set_description(self.lang.t(
+                "This archive looks damaged. Try to repair it?",
+                "يبدو أن هذا الأرشيف تالف. هل تريد محاولة إصلاحه؟",
+            ))
             .set_buttons(rfd::MessageButtons::YesNo)
             .show();
         if answer == rfd::MessageDialogResult::Yes {
@@ -205,76 +273,148 @@ impl App {
                     stub,
                     output,
                 };
-                self.start(ctx, "Creating program", job);
+                let title = self.lang.t("Creating program", "جارٍ إنشاء الملف التنفيذي");
+                self.start(ctx, title, job);
             }
             Err(e) => self.result = Some(Err(e.to_string())),
         }
+    }
+
+    /// Add files to the archive on screen, or delete entries from it.
+    fn edit(&mut self, ctx: &egui::Context, add: Vec<PathBuf>, remove: Vec<String>) {
+        let Screen::Browse(view) = &self.screen else {
+            return;
+        };
+        let question = if add.is_empty() {
+            format!(
+                "{} ({})",
+                self.lang.t(
+                    "Delete the selected items from the archive?",
+                    "حذف العناصر المحددة من الأرشيف؟"
+                ),
+                remove.len()
+            )
+        } else {
+            format!(
+                "{} ({})",
+                self.lang.t(
+                    "Add to this archive? Files with the same name are replaced.",
+                    "إضافة إلى هذا الأرشيف؟ سيتم استبدال الملفات التي لها نفس الاسم."
+                ),
+                add.len()
+            )
+        };
+        let answer = rfd::MessageDialog::new()
+            .set_title("Kabs")
+            .set_description(question)
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if answer != rfd::MessageDialogResult::Yes {
+            return;
+        }
+        let job = Job::Update {
+            archive: view.path.clone(),
+            add,
+            into: view.folder().to_string(),
+            remove,
+            password: view.password.clone(),
+            level: 3,
+        };
+        self.return_to = Some(view.folder().to_string());
+        let title = self.lang.t("Updating the archive", "جارٍ تحديث الأرشيف");
+        self.start(ctx, title, job);
     }
 }
 
 impl App {
     fn home(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         ui.vertical_centered(|ui| {
-            ui.add_space(50.0);
-            ui.label(egui::RichText::new("Kabs").size(46.0).strong());
-            ui.weak("Compress, extract, protect and repair");
-            ui.add_space(30.0);
-            let big = |text: &str| {
-                egui::Button::new(egui::RichText::new(text).size(17.0))
-                    .min_size(egui::vec2(280.0, 40.0))
+            ui.add_space(40.0);
+            let title = sized(ui, lang.t("Kabs", "كبس"), 46.0);
+            ui.label(title);
+            let tagline = lang.t(
+                "Compress, extract, protect and repair",
+                "ضغط وفك وحماية وإصلاح",
+            );
+            ui.label(weak(ui, tagline));
+            ui.add_space(26.0);
+            let big = |ui: &mut egui::Ui, text: &str| {
+                let text = sized(ui, text, 17.0);
+                ui.add(egui::Button::new(text).min_size(egui::vec2(280.0, 40.0)))
+                    .clicked()
             };
-            if ui.add(big("Open an archive")).clicked() {
+            if big(ui, lang.t("Open an archive", "فتح أرشيف")) {
                 let filter = [
                     "kabs", "001", "zip", "7z", "rar", "tar", "gz", "tgz", "xz", "txz", "zst",
                     "bz2", "exe",
                 ];
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Archives", &filter)
+                    .add_filter(lang.t("Archives", "ملفات الأرشيف"), &filter)
                     .pick_file()
                 {
                     let ctx = ui.ctx().clone();
                     self.open(&ctx, path);
                 }
             }
-            if ui.add(big("Compress files")).clicked() {
+            if big(ui, lang.t("Compress files", "ضغط ملفات")) {
                 if let Some(files) = rfd::FileDialog::new().pick_files() {
                     self.compress(files);
                 }
             }
-            if ui.add(big("Compress a folder")).clicked() {
+            if big(ui, lang.t("Compress a folder", "ضغط مجلد")) {
                 if let Some(folders) = rfd::FileDialog::new().pick_folders() {
                     self.compress(folders);
                 }
             }
-            if ui.add(big("Compare compression methods")).clicked() {
+            if big(
+                ui,
+                lang.t("Compare compression methods", "مقارنة طرق الضغط"),
+            ) {
                 if let Some(file) = rfd::FileDialog::new().pick_file() {
-                    self.task = Some(Task::bench(ui.ctx(), file));
+                    let title = lang.t("Comparing", "جارٍ المقارنة");
+                    self.task = Some(Task::bench(ui.ctx(), title, file));
                 }
             }
-            ui.add_space(24.0);
-            ui.weak("Drop an archive here to open it, or files to compress them.");
+            ui.add_space(22.0);
+            let hint = lang.t(
+                "Drop an archive here to open it, or files to compress them.",
+                "اسحب أرشيفاً إلى هنا لفتحه، أو ملفات لضغطها.",
+            );
+            ui.label(weak(ui, hint));
+            ui.add_space(14.0);
+            // Each language is offered in its own words.
+            let other = lang.t("العربية", "English");
+            if ui.button(button_text(ui, other)).clicked() {
+                self.lang = if lang.rtl() { Lang::En } else { Lang::Ar };
+                self.lang.choose();
+            }
         });
     }
 
     fn unpack(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         let Screen::Unpack { archive, dest } = &mut self.screen else {
             return;
         };
         ui.add_space(20.0);
-        ui.heading("Self-extracting archive");
-        ui.label(archive.file_name().unwrap_or_default().to_string_lossy());
+        let title = lang.t("Self-extracting archive", "أرشيف ذاتي الفك");
+        ui.label(heading(ui, title));
+        let name = archive.file_name().unwrap_or_default().to_string_lossy();
+        ui.label(shaped(ui, &name));
         ui.add_space(14.0);
-        ui.label("Extract to");
-        ui.horizontal(|ui| {
+        ui.label(shaped(ui, lang.t("Extract to", "فك الضغط إلى")));
+        lang.row(ui, |ui| {
             ui.add(egui::TextEdit::singleline(dest).desired_width(440.0));
-            if ui.button("Browse").clicked() {
+            let browse = button_text(ui, lang.t("Browse", "استعراض"));
+            if ui.button(browse).clicked() {
                 if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                     *dest = folder.to_string_lossy().into_owned();
                 }
             }
         });
         ui.add_space(14.0);
-        let button = egui::Button::new(egui::RichText::new("Extract").size(18.0));
+        let button = egui::Button::new(sized(ui, lang.t("Extract", "فك الضغط"), 18.0));
         if ui.add_enabled(!dest.trim().is_empty(), button).clicked() {
             let job = extract_job(
                 archive.clone(),
@@ -287,31 +427,53 @@ impl App {
     }
 
     fn bench(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         let Screen::Bench(rows) = &self.screen else {
             return;
         };
         let mut back = false;
-        ui.horizontal(|ui| {
-            back = ui.button("< Back").clicked();
-            ui.heading("Compression methods on your file");
+        lang.row(ui, |ui| {
+            let text = button_text(ui, lang.t("< Back", "رجوع"));
+            back = ui.button(text).clicked();
+            let title = lang.t("Compression methods on your file", "طرق الضغط على ملفك");
+            ui.label(heading(ui, title));
         });
         ui.separator();
+        // Columns are listed in reading order and mirrored for Arabic.
+        let cells = |ui: &mut egui::Ui, mut cells: [String; 6]| {
+            if lang.rtl() {
+                cells.reverse();
+            }
+            for cell in cells {
+                ui.label(shaped(ui, &cell));
+            }
+            ui.end_row();
+        };
         egui::Grid::new("bench")
             .striped(true)
             .spacing([28.0, 8.0])
             .show(ui, |ui| {
-                for title in ["Method", "Level", "Result size", "Ratio", "Pack", "Unpack"] {
-                    ui.strong(title);
-                }
-                ui.end_row();
+                let titles = [
+                    lang.t("Method", "الطريقة"),
+                    lang.t("Level", "المستوى"),
+                    lang.t("Result size", "الحجم الناتج"),
+                    lang.t("Ratio", "النسبة"),
+                    lang.t("Pack", "سرعة الضغط"),
+                    lang.t("Unpack", "سرعة الفك"),
+                ];
+                cells(ui, titles.map(str::to_string));
                 for r in rows {
-                    ui.label(r.codec);
-                    ui.label(r.level.to_string());
-                    ui.label(size(r.compressed));
-                    ui.label(format!("{:.1}%", r.ratio));
-                    ui.label(format!("{:.0} MB/s", r.compress_mb_s));
-                    ui.label(format!("{:.0} MB/s", r.decompress_mb_s));
-                    ui.end_row();
+                    cells(
+                        ui,
+                        [
+                            r.codec.to_string(),
+                            r.level.to_string(),
+                            size(r.compressed),
+                            format!("{:.1}%", r.ratio),
+                            format!("{:.0} MB/s", r.compress_mb_s),
+                            format!("{:.0} MB/s", r.decompress_mb_s),
+                        ],
+                    );
                 }
             });
         if back {
@@ -323,7 +485,7 @@ impl App {
         let Screen::Browse(view) = &mut self.screen else {
             return;
         };
-        let action = view.show(ui);
+        let action = view.show(ui, self.lang);
         let (archive, password) = (view.path.clone(), view.password.clone());
         let ctx = ui.ctx().clone();
         match action {
@@ -331,18 +493,24 @@ impl App {
             browser::Action::Back => self.screen = Screen::Home,
             browser::Action::Extract(selection, dest) => {
                 let job = extract_job(archive, dest, selection, password);
-                self.start(&ctx, "Extracting", job);
+                self.start(&ctx, self.lang.t("Extracting", "جارٍ فك الضغط"), job);
             }
             browser::Action::Test => {
-                self.start(&ctx, "Testing", Job::Test { archive, password });
+                let title = self.lang.t("Testing", "جارٍ الفحص");
+                self.start(&ctx, title, Job::Test { archive, password });
             }
             browser::Action::Protect => {
                 let job = Job::Protect {
                     archive,
                     percent: 5,
                 };
-                self.start(&ctx, "Adding a 5% recovery record", job);
+                let title = self
+                    .lang
+                    .t("Adding a 5% recovery record", "جارٍ إضافة سجل استرداد 5%");
+                self.start(&ctx, title, job);
             }
+            browser::Action::Add(files) => self.edit(&ctx, files, Vec::new()),
+            browser::Action::Delete(names) => self.edit(&ctx, Vec::new(), names),
             browser::Action::Repair => self.pick_repair(&archive),
             browser::Action::Sfx => {
                 let output = archive.with_extension("exe");
@@ -352,17 +520,24 @@ impl App {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
         if let Some(task) = &self.task {
             egui::Modal::new(egui::Id::unique("task")).show(ctx, |ui| {
                 ui.set_width(420.0);
-                ui.heading(&task.title);
-                ui.add(egui::ProgressBar::new(task.progress.fraction()).show_percentage());
-                ui.add(egui::Label::new(task.progress.current()).truncate());
-                if task.progress.is_cancelled() {
-                    ui.weak("Cancelling...");
-                } else if ui.button("Cancel").clicked() {
-                    task.progress.cancel();
-                }
+                ui.with_layout(lang.column(), |ui| {
+                    ui.label(heading(ui, &task.title));
+                    ui.add(egui::ProgressBar::new(task.progress.fraction()).show_percentage());
+                    let current = shaped(ui, &task.progress.current());
+                    ui.add(egui::Label::new(current).truncate());
+                    if task.progress.is_cancelled() {
+                        ui.label(weak(ui, lang.t("Cancelling...", "جارٍ الإلغاء...")));
+                    } else if ui
+                        .button(button_text(ui, lang.t("Cancel", "إلغاء")))
+                        .clicked()
+                    {
+                        task.progress.cancel();
+                    }
+                });
             });
             return;
         }
@@ -373,18 +548,25 @@ impl App {
             let wrong = matches!(&self.result, Some(Err(_)));
             egui::Modal::new(egui::Id::unique("password")).show(ctx, |ui| {
                 ui.set_width(360.0);
-                ui.heading("Password needed");
-                if wrong {
-                    ui.colored_label(ui.visuals().error_fg_color, "That password did not work.");
-                }
-                let field = ui.add(egui::TextEdit::singleline(&mut ask.password).password(true));
-                submit = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if !submit {
-                    field.request_focus();
-                }
-                ui.horizontal(|ui| {
-                    submit |= ui.button("OK").clicked();
-                    close = ui.button("Cancel").clicked();
+                ui.with_layout(lang.column(), |ui| {
+                    let title = lang.t("Password needed", "مطلوب كلمة المرور");
+                    ui.label(heading(ui, title));
+                    if wrong {
+                        let text = lang.t("That password did not work.", "كلمة المرور غير صحيحة.");
+                        ui.label(colored(ui, text, ui.visuals().error_fg_color));
+                    }
+                    let field =
+                        ui.add(egui::TextEdit::singleline(&mut ask.password).password(true));
+                    submit = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if !submit {
+                        field.request_focus();
+                    }
+                    lang.row(ui, |ui| {
+                        submit |= ui.button(button_text(ui, lang.t("OK", "موافق"))).clicked();
+                        close = ui
+                            .button(button_text(ui, lang.t("Cancel", "إلغاء")))
+                            .clicked();
+                    });
                 });
             });
             if submit {
@@ -398,18 +580,21 @@ impl App {
                         Retry::Job(mut job) => {
                             match job.as_mut() {
                                 Job::Extract { password: p, .. }
-                                | Job::Test { password: p, .. } => {
+                                | Job::Test { password: p, .. }
+                                | Job::Update { password: p, .. } => {
                                     *p = password;
                                 }
                                 _ => {}
                             }
-                            self.task = Some(Task::job(ctx, "Working", *job));
+                            let title = lang.t("Working", "جارٍ العمل");
+                            self.task = Some(Task::job(ctx, title, *job));
                         }
                     }
                 }
             } else if close {
                 self.ask = None;
                 self.result = None;
+                self.return_to = None;
             }
             return;
         }
@@ -418,40 +603,47 @@ impl App {
             let mut close = false;
             egui::Modal::new(egui::Id::unique("result")).show(ctx, |ui| {
                 ui.set_width(420.0);
-                match result {
-                    Ok(report) => {
-                        ui.heading("Done");
-                        ui.label(&report.message);
-                        if report.bytes_in > 0 && report.bytes_out > 0 {
-                            ui.weak(format!(
-                                "{} -> {}",
-                                size(report.bytes_in),
-                                size(report.bytes_out)
-                            ));
+                ui.with_layout(lang.column(), |ui| {
+                    match result {
+                        Ok(report) => {
+                            ui.label(heading(ui, lang.t("Done", "تم")));
+                            ui.label(shaped(ui, &report.message));
+                            if report.bytes_in > 0 && report.bytes_out > 0 {
+                                let sizes = format!(
+                                    "{} -> {}",
+                                    size(report.bytes_in),
+                                    size(report.bytes_out)
+                                );
+                                ui.weak(sizes);
+                            }
+                            egui::ScrollArea::vertical()
+                                .max_height(120.0)
+                                .show(ui, |ui| {
+                                    for warning in &report.warnings {
+                                        let color = ui.visuals().warn_fg_color;
+                                        ui.label(colored(ui, warning, color));
+                                    }
+                                });
                         }
-                        egui::ScrollArea::vertical()
-                            .max_height(120.0)
-                            .show(ui, |ui| {
-                                for warning in &report.warnings {
-                                    ui.colored_label(ui.visuals().warn_fg_color, warning);
-                                }
-                            });
-                    }
-                    Err(message) => {
-                        ui.heading("Something went wrong");
-                        ui.colored_label(ui.visuals().error_fg_color, message);
-                    }
-                }
-                ui.horizontal(|ui| {
-                    close = ui.button("OK").clicked();
-                    if let Ok(Report {
-                        output: Some(path), ..
-                    }) = result
-                    {
-                        if ui.button("Open folder").clicked() {
-                            reveal(path);
+                        Err(message) => {
+                            let title = lang.t("Something went wrong", "حدث خطأ");
+                            ui.label(heading(ui, title));
+                            let color = ui.visuals().error_fg_color;
+                            ui.label(colored(ui, message, color));
                         }
                     }
+                    lang.row(ui, |ui| {
+                        close = ui.button(button_text(ui, lang.t("OK", "موافق"))).clicked();
+                        if let Ok(Report {
+                            output: Some(path), ..
+                        }) = result
+                        {
+                            let open = button_text(ui, lang.t("Open folder", "فتح المجلد"));
+                            if ui.button(open).clicked() {
+                                reveal(path);
+                            }
+                        }
+                    });
                 });
             });
             if close {
@@ -470,8 +662,8 @@ impl eframe::App for App {
         }
         if let Some(job) = self.queued.take() {
             let title = match job {
-                Job::Repair { .. } => "Repairing",
-                _ => "Extracting",
+                Job::Repair { .. } => self.lang.t("Repairing", "جارٍ الإصلاح"),
+                _ => self.lang.t("Extracting", "جارٍ فك الضغط"),
             };
             self.start(&ctx, title, job);
         }
@@ -493,24 +685,30 @@ impl eframe::App for App {
                 _ if dropped.len() == 1 && crate::is_archive(&dropped[0]) => {
                     self.open(&ctx, dropped[0].clone());
                 }
+                // Files dropped on an open archive go into the folder shown.
+                Screen::Browse(view) if view.editable => self.edit(&ctx, dropped, Vec::new()),
                 _ => self.compress(dropped),
             }
         }
 
-        egui::CentralPanel::default().show(ui, |ui| match &self.screen {
-            Screen::Home => self.home(ui),
-            Screen::Browse(_) => self.browse(ui),
-            Screen::Unpack { .. } => self.unpack(ui),
-            Screen::Bench(_) => self.bench(ui),
-            Screen::Compress => match self.form.show(ui) {
-                compress::Action::None => {}
-                compress::Action::Back => self.screen = Screen::Home,
-                compress::Action::Start(job, sfx) => {
-                    self.pending_sfx = sfx;
-                    let ctx = ui.ctx().clone();
-                    self.start(&ctx, "Compressing", *job);
-                }
-            },
+        let lang = self.lang;
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.with_layout(lang.column(), |ui| match &self.screen {
+                Screen::Home => self.home(ui),
+                Screen::Browse(_) => self.browse(ui),
+                Screen::Unpack { .. } => self.unpack(ui),
+                Screen::Bench(_) => self.bench(ui),
+                Screen::Compress => match self.form.show(ui, lang) {
+                    compress::Action::None => {}
+                    compress::Action::Back => self.screen = Screen::Home,
+                    compress::Action::Start(job, sfx) => {
+                        self.pending_sfx = sfx;
+                        let ctx = ui.ctx().clone();
+                        let title = lang.t("Compressing", "جارٍ الضغط");
+                        self.start(&ctx, title, *job);
+                    }
+                },
+            });
         });
         self.dialogs(&ctx);
     }

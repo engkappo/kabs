@@ -45,6 +45,16 @@ class NativeTest {
                     .put("dest", out.path).put("password", secret)
             )
             assertEquals(format, text, File(out, "in/ملف.txt").readText())
+            if (format == "kabs" || format == "zip") {
+                val extra = File(root, "extra.txt").apply { writeText("more") }
+                run(
+                    JSONObject().put("job", "update").put("archive", archive.path)
+                        .put("add", JSONArray(listOf(extra.path))).put("into", "in")
+                        .put("remove", JSONArray(listOf("in/ملف.txt"))).put("password", secret)
+                )
+                val after = JSONObject(Native.list(archive.path, "pw")).toString()
+                assertTrue(after, "extra.txt" in after && "ملف.txt" !in after)
+            }
         }
     }
 }

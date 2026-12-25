@@ -121,6 +121,19 @@ mod tests {
             "selection": [], "password": "pw", "overwrite": "rename"
         });
         assert!(run_json(&extract.to_string()).contains("\"ok\":true"));
+        std::fs::write(dir.join("new.txt"), "more").unwrap();
+        let add = json!({
+            "job": "update", "archive": at("a.kabs"), "add": [at("new.txt")],
+            "into": "in", "password": "pw"
+        });
+        assert!(run_json(&add.to_string()).contains("\"ok\":true"));
+        assert!(list_json(&at("a.kabs"), "pw").contains("in/new.txt"));
+        let delete = json!({
+            "job": "update", "archive": at("a.kabs"), "remove": ["in/new.txt"],
+            "password": "pw"
+        });
+        assert!(run_json(&delete.to_string()).contains("\"ok\":true"));
+        assert!(!list_json(&at("a.kabs"), "pw").contains("in/new.txt"));
         for job in [
             json!({"job": "test", "archive": at("a.kabs"), "password": "pw"}),
             json!({"job": "repair", "archive": at("a.kabs"), "output": at("fixed.kabs")}),

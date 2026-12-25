@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use kabs_core::{Format, Listing};
 
+use crate::lang::{button_text, heading, shaped, weak, Lang};
 use crate::util::{folder_for, size};
 
 #[derive(Clone)]
@@ -24,6 +25,8 @@ pub struct Browser {
     folder: String,
     rows: Vec<Row>,
     selected: HashSet<String>,
+    /// Files can be added to and deleted from this archive.
+    pub editable: bool,
 }
 
 pub enum Action {
@@ -31,6 +34,8 @@ pub enum Action {
     Back,
     /// Extract the given entries (all of them when empty) to a folder.
     Extract(Vec<String>, PathBuf),
+    Add(Vec<PathBuf>),
+    Delete(Vec<String>),
     Test,
     Protect,
     Repair,
@@ -73,6 +78,8 @@ fn children(listing: &Listing, folder: &str) -> Vec<Row> {
 impl Browser {
     pub fn new(path: PathBuf, password: Option<String>, listing: Listing) -> Self {
         let rows = children(&listing, "");
+        let editable = matches!(listing.format, Format::Kabs | Format::Zip)
+            && !kabs_core::is_self_extracting(&path);
         Self {
             path,
             password,
@@ -80,19 +87,32 @@ impl Browser {
             folder: String::new(),
             rows,
             selected: HashSet::new(),
+            editable,
         }
     }
 
-    fn enter(&mut self, folder: String) {
-        self.rows = children(&self.listing, &folder);
+    pub fn folder(&self) -> &str {
+        &self.folder
+    }
+
+    /// Show `folder`, or the nearest one above it that still exists.
+    pub fn enter(&mut self, mut folder: String) {
+        loop {
+            self.rows = children(&self.listing, &folder);
+            if !self.rows.is_empty() || folder.is_empty() {
+                break;
+            }
+            folder = folder.rsplit_once('/').map_or("", |p| p.0).to_string();
+        }
         self.folder = folder;
         self.selected.clear();
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui) -> Action {
+    pub fn show(&mut self, ui: &mut egui::Ui, lang: Lang) -> Action {
         let mut action = Action::None;
-        ui.horizontal(|ui| {
-            if ui.button("< Back").clicked() {
+        lang.row(ui, |ui| {
+            let back = button_text(ui, lang.t("< Back", "رجوع"));
+            if ui.button(back).clicked() {
                 if self.folder.is_empty() {
                     action = Action::Back;
                 } else {
@@ -101,62 +121,103 @@ impl Browser {
                 }
             }
             let name = self.path.file_name().unwrap_or_default().to_string_lossy();
-            ui.heading(name);
+            ui.label(heading(ui, &name));
         });
-        ui.weak(format!(
-            "{}{}  |  {} unpacked  |  {} on disk",
-            self.listing.format.extension(),
-            if self.listing.encrypted {
-                ", encrypted"
-            } else {
-                ""
-            },
-            size(self.listing.total_size),
-            size(self.listing.stored_size),
-        ));
-        if !self.listing.comment.is_empty() {
-            ui.label(&self.listing.comment);
-        }
+        self.summary(ui, lang);
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            let chosen: Vec<String> = self.selected.iter().cloned().collect();
-            if ui.button("Extract all").clicked() {
-                action = Action::Extract(Vec::new(), folder_for(&self.path));
-            }
-            if ui.button("Extract to...").clicked() {
-                if let Some(dest) = rfd::FileDialog::new().pick_folder() {
-                    action = Action::Extract(chosen.clone(), dest);
-                }
-            }
-            let label = format!("Extract selected ({})", chosen.len());
-            if ui
-                .add_enabled(!chosen.is_empty(), egui::Button::new(label))
-                .clicked()
-            {
-                action = Action::Extract(chosen, folder_for(&self.path));
-            }
-            ui.separator();
-            if ui.button("Test").clicked() {
-                action = Action::Test;
-            }
-            if self.listing.format == Format::Kabs {
-                if ui.button("Add recovery record").clicked() {
-                    action = Action::Protect;
-                }
-                if ui.button("Repair").clicked() {
-                    action = Action::Repair;
-                }
-                if cfg!(windows) && ui.button("Make .exe").clicked() {
-                    action = Action::Sfx;
-                }
-            }
-        });
+        self.toolbar(ui, lang, &mut action);
         ui.separator();
         if !self.folder.is_empty() {
-            ui.monospace(format!("/{}", self.folder));
+            ui.label(shaped(ui, &format!("/{}", self.folder)));
         }
+        self.list(ui, lang);
+        action
+    }
 
-        let height = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
+    fn summary(&self, ui: &mut egui::Ui, lang: Lang) {
+        let format = self.listing.format.extension();
+        let total = size(self.listing.total_size);
+        let stored = size(self.listing.stored_size);
+        let locked = self.listing.encrypted;
+        // The Arabic line starts with Arabic so that it reads from the right. The
+        // invisible marks keep "4.8 KB" together and apart from what follows.
+        let text = match lang {
+            Lang::En => format!(
+                "{format}{}  |  {total} unpacked  |  {stored} on disk",
+                if locked { ", encrypted" } else { "" }
+            ),
+            Lang::Ar => format!(
+                "بعد الفك: \u{200E}{total}\u{200F}  |  على القرص: \u{200E}{stored}\u{200F}  |  {format}{}",
+                if locked { "، مشفر" } else { "" }
+            ),
+        };
+        ui.label(weak(ui, &text));
+        if !self.listing.comment.is_empty() {
+            ui.label(shaped(ui, &self.listing.comment));
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui, lang: Lang, action: &mut Action) {
+        let chosen: Vec<String> = self.selected.iter().cloned().collect();
+        let count = chosen.len();
+        let button = |ui: &mut egui::Ui, text: &str, enabled: bool| {
+            let text = button_text(ui, text);
+            ui.add_enabled(enabled, egui::Button::new(text)).clicked()
+        };
+        lang.row(ui, |ui| {
+            if button(ui, lang.t("Extract all", "فك الكل"), true) {
+                *action = Action::Extract(Vec::new(), folder_for(&self.path));
+            }
+            if button(ui, lang.t("Extract to...", "فك إلى..."), true) {
+                if let Some(dest) = rfd::FileDialog::new().pick_folder() {
+                    *action = Action::Extract(chosen.clone(), dest);
+                }
+            }
+            let label = format!("{} ({count})", lang.t("Extract selected", "فك المحدد"));
+            if button(ui, &label, count > 0) {
+                *action = Action::Extract(chosen.clone(), folder_for(&self.path));
+            }
+            ui.separator();
+            if button(ui, lang.t("Test", "فحص"), true) {
+                *action = Action::Test;
+            }
+            if self.listing.format == Format::Kabs {
+                if button(ui, lang.t("Add recovery record", "إضافة سجل استرداد"), true)
+                {
+                    *action = Action::Protect;
+                }
+                if button(ui, lang.t("Repair", "إصلاح"), true) {
+                    *action = Action::Repair;
+                }
+                if cfg!(windows) && button(ui, lang.t("Make .exe", "إنشاء ملف تنفيذي"), true)
+                {
+                    *action = Action::Sfx;
+                }
+            }
+        });
+        if !self.editable {
+            return;
+        }
+        lang.row(ui, |ui| {
+            if button(ui, lang.t("Add files", "إضافة ملفات"), true) {
+                if let Some(files) = rfd::FileDialog::new().pick_files() {
+                    *action = Action::Add(files);
+                }
+            }
+            if button(ui, lang.t("Add folder", "إضافة مجلد"), true) {
+                if let Some(folders) = rfd::FileDialog::new().pick_folders() {
+                    *action = Action::Add(folders);
+                }
+            }
+            let label = format!("{} ({count})", lang.t("Delete", "حذف"));
+            if button(ui, &label, count > 0) {
+                *action = Action::Delete(chosen.clone());
+            }
+        });
+    }
+
+    fn list(&mut self, ui: &mut egui::Ui, lang: Lang) {
+        let height = ui.spacing().interact_size.y;
         let mut open = None;
         egui::ScrollArea::vertical().auto_shrink(false).show_rows(
             ui,
@@ -164,7 +225,8 @@ impl Browser {
             self.rows.len(),
             |ui, range| {
                 for row in &self.rows[range] {
-                    ui.horizontal(|ui| {
+                    let size_of = egui::vec2(ui.available_width(), height);
+                    ui.allocate_ui_with_layout(size_of, lang.flow(), |ui| {
                         let mut ticked = self.selected.contains(&row.path);
                         if ui.checkbox(&mut ticked, "").changed() {
                             if ticked {
@@ -174,13 +236,20 @@ impl Browser {
                             }
                         }
                         if row.is_dir {
-                            if ui.link(format!("{}/", row.name)).clicked() {
+                            let name = shaped(ui, &format!("{}/", row.name));
+                            if ui.link(name).clicked() {
                                 open = Some(row.path.clone());
                             }
                         } else {
-                            ui.label(&row.name);
+                            ui.label(shaped(ui, &row.name));
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // The size sits at the far edge.
+                        let far = if lang.rtl() {
+                            egui::Layout::left_to_right(egui::Align::Center)
+                        } else {
+                            egui::Layout::right_to_left(egui::Align::Center)
+                        };
+                        ui.with_layout(far, |ui| {
                             ui.weak(size(row.size));
                         });
                     });
@@ -190,6 +259,5 @@ impl Browser {
         if let Some(folder) = open {
             self.enter(folder);
         }
-        action
     }
 }

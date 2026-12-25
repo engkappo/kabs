@@ -76,6 +76,8 @@ class MainActivity : Activity() {
     private var rows = listOf<Row>()
     private var folder: File = Environment.getExternalStorageDirectory()
     private var archive: OpenArchive? = null
+    /** Set while the user is picking files to add to this archive. */
+    private var adding: OpenArchive? = null
     private var pending: Intent? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -203,7 +205,7 @@ class MainActivity : Activity() {
         rows = if (open == null) diskRows() else archiveRows(open)
         if (open == null) {
             title.text = folder.absolutePath
-            subtitle.text = ""
+            subtitle.text = adding?.let { getString(R.string.add_to, it.file.name) } ?: ""
         } else {
             title.text = open.file.name +
                 if (open.folder.isEmpty()) "" else " / ${open.folder}"
@@ -224,7 +226,14 @@ class MainActivity : Activity() {
     private fun showButtons() {
         buttons.removeAllViews()
         val open = archive
-        if (open == null) {
+        val target = adding
+        if (target != null) {
+            button(getString(R.string.add_n, selected.size), selected.isNotEmpty()) {
+                update(target, add = selected.toList())
+            }
+            button(getString(R.string.up), folder.parentFile?.canRead() == true) { goUp() }
+            button(getString(R.string.cancel)) { finishAdding(target) }
+        } else if (open == null) {
             button(getString(R.string.up), folder.parentFile?.canRead() == true) { goUp() }
             button(getString(R.string.compress_n, selected.size), selected.isNotEmpty()) {
                 askNewArchive()
@@ -238,6 +247,12 @@ class MainActivity : Activity() {
             val label = if (selected.isEmpty()) getString(R.string.extract_all)
             else getString(R.string.extract_n, selected.size)
             button(label) { askDestination(open) }
+            if (editable(open)) {
+                button(getString(R.string.add_files)) { startAdding(open) }
+                button(getString(R.string.delete_n, selected.size), selected.isNotEmpty()) {
+                    confirmDelete(open)
+                }
+            }
             button(getString(R.string.test)) {
                 startJob(job("test", open)) {}
             }
@@ -256,7 +271,7 @@ class MainActivity : Activity() {
 
     private fun diskRows(): List<Row> =
         (folder.listFiles() ?: emptyArray())
-            .filter { !it.name.startsWith(".") }
+            .filter { !it.name.startsWith(".") && it.path != adding?.file?.path }
             .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
             .map { Row(it.name, it.path, it.isDirectory, if (it.isDirectory) 0 else it.length()) }
 
@@ -294,7 +309,8 @@ class MainActivity : Activity() {
                 selected.clear()
                 show()
             }
-            open == null && isArchive(row.name) -> openArchive(File(row.path), "")
+            open == null && adding == null && isArchive(row.name) ->
+                openArchive(File(row.path), "")
             else -> {
                 if (!selected.remove(row.path)) selected.add(row.path)
                 show()
@@ -316,7 +332,9 @@ class MainActivity : Activity() {
         }
         val parent = folder.parentFile
         if (folder == Environment.getExternalStorageDirectory() || parent?.canRead() != true) {
-            return false
+            val target = adding ?: return false
+            finishAdding(target)
+            return true
         }
         folder = parent
         show()
@@ -329,9 +347,58 @@ class MainActivity : Activity() {
         show()
     }
 
+    // ---- editing ----------------------------------------------------------
+
+    /** Only our own formats and zip can change, and not a throwaway copy. */
+    private fun editable(open: OpenArchive) =
+        open.listing.getString("format") in listOf("kabs", "zip") &&
+            !open.file.path.startsWith(cacheDir.path)
+
+    private fun startAdding(open: OpenArchive) {
+        adding = open
+        archive = null
+        selected.clear()
+        folder = open.file.parentFile ?: Environment.getExternalStorageDirectory()
+        show()
+    }
+
+    private fun finishAdding(open: OpenArchive) {
+        adding = null
+        archive = open
+        selected.clear()
+        show()
+    }
+
+    private fun confirmDelete(open: OpenArchive) {
+        AlertDialog.Builder(this)
+            .setMessage(getString(R.string.confirm_delete, selected.size))
+            .setPositiveButton(R.string.ok) { _, _ ->
+                update(open, remove = selected.toList())
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun update(
+        open: OpenArchive,
+        add: List<String> = emptyList(),
+        remove: List<String> = emptyList(),
+    ) {
+        val request = job("update", open)
+            .put("add", JSONArray(add))
+            .put("into", open.folder)
+            .put("remove", JSONArray(remove))
+        startJob(request) {
+            adding = null
+            selected.clear()
+            // Read it again to show what is in it now.
+            openArchive(open.file, open.password, open.folder)
+        }
+    }
+
     // ---- opening ----------------------------------------------------------
 
-    private fun openArchive(file: File, password: String) {
+    private fun openArchive(file: File, password: String, inside: String = "") {
         val waiting = AlertDialog.Builder(this)
             .setTitle(R.string.working)
             .setView(ProgressBar(this))
@@ -346,11 +413,18 @@ class MainActivity : Activity() {
                 when {
                     reply.getBoolean("ok") -> {
                         selected.clear()
-                        archive = OpenArchive(file, password, reply.getJSONObject("listing"))
+                        adding = null
+                        val opened =
+                            OpenArchive(file, password, reply.getJSONObject("listing"), inside)
+                        // The folder we were in may be gone now.
+                        while (opened.folder.isNotEmpty() && archiveRows(opened).isEmpty()) {
+                            opened.folder = opened.folder.substringBeforeLast('/', "")
+                        }
+                        archive = opened
                         show()
                     }
                     code == "password_required" || code == "wrong_password" ->
-                        askPassword(code == "wrong_password") { openArchive(file, it) }
+                        askPassword(code == "wrong_password") { openArchive(file, it, inside) }
                     code == "corrupt" && file.name.contains(".kabs") -> {
                         AlertDialog.Builder(this)
                             .setTitle(R.string.failed)
@@ -580,6 +654,14 @@ class MainActivity : Activity() {
                     }
                     onSuccess()
                     message(getString(R.string.done), text)
+                } else if (reply.optString("code").let {
+                        request.getString("job") == "update" &&
+                            (it == "password_required" || it == "wrong_password")
+                    }
+                ) {
+                    askPassword(reply.optString("code") == "wrong_password") {
+                        startJob(request.put("password", it), onSuccess)
+                    }
                 } else if (reply.optString("code") != "cancelled") {
                     message(getString(R.string.failed), reply.getString("error"))
                 }

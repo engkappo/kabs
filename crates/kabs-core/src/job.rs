@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::kabs::extract::Overwrite;
+use crate::kabs::update::{self, Changes};
 use crate::kabs::{create::create, extract, Archive};
 use crate::{formats, recovery, Codec, Error, Progress, Result};
 
@@ -123,6 +124,22 @@ pub enum Job {
         #[serde(default)]
         password: Option<String>,
     },
+    /// Add and delete files inside a kabs or zip archive.
+    Update {
+        archive: PathBuf,
+        #[serde(default)]
+        add: Vec<PathBuf>,
+        /// Folder inside the archive for the new files.
+        #[serde(default)]
+        into: String,
+        /// Entry names to delete.
+        #[serde(default)]
+        remove: Vec<String>,
+        #[serde(default)]
+        password: Option<String>,
+        #[serde(default = "normal_level")]
+        level: u8,
+    },
     /// Add a recovery record to an existing archive.
     Protect {
         archive: PathBuf,
@@ -138,6 +155,10 @@ pub enum Job {
         stub: PathBuf,
         output: PathBuf,
     },
+}
+
+fn normal_level() -> u8 {
+    3
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -248,6 +269,27 @@ pub fn run(job: &Job, progress: &Progress) -> Result<Report> {
             Format::Kabs => extract::test(archive, password.as_deref(), progress),
             other => test_other(archive, other, password.as_deref(), progress),
         },
+        Job::Update {
+            archive,
+            add,
+            into,
+            remove,
+            password,
+            level,
+        } => {
+            let changes = Changes {
+                add,
+                into,
+                remove,
+                password: password.as_deref(),
+                level: *level,
+            };
+            match formats::detect(archive)? {
+                Format::Kabs => update::update(archive, changes, progress),
+                Format::Zip => formats::update_zip(archive, changes, progress),
+                _ => Err(Error::other("only kabs and zip archives can be edited")),
+            }
+        }
         Job::Protect { archive, percent } => recovery::protect(archive, *percent, progress),
         Job::Repair { archive, output } => recovery::repair(archive, output, progress),
         Job::Sfx {

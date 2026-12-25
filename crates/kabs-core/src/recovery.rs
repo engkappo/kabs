@@ -31,6 +31,10 @@ struct Head {
     p: u32,
     data_hashes: Vec<Digest>,
     parity_hashes: Vec<Digest>,
+    /// The size the user asked for. Written after the fields above, so records
+    /// without it (from version 0.1.0) still load.
+    #[serde(skip)]
+    percent: u8,
 }
 
 fn digest(data: &[u8]) -> Digest {
@@ -45,7 +49,10 @@ impl Head {
     }
 
     fn block(&self) -> Result<Vec<u8>> {
-        let body = postcard::to_stdvec(self).map_err(Error::other)?;
+        let mut body = postcard::to_stdvec(self).map_err(Error::other)?;
+        if self.percent > 0 {
+            body.push(self.percent);
+        }
         let mut out = HEAD_MAGIC.to_vec();
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
         out.extend_from_slice(&body);
@@ -67,7 +74,8 @@ impl Head {
         if blake3::hash(body).as_bytes() != hash {
             return None;
         }
-        let head: Head = postcard::from_bytes(body).ok()?;
+        let (mut head, rest): (Head, &[u8]) = postcard::take_from_bytes(body).ok()?;
+        head.percent = rest.first().copied().unwrap_or(0);
         head.sane().then_some((head, (12 + len + 32) as u64))
     }
 
@@ -88,6 +96,20 @@ impl Head {
             && self.parity_hashes.len() as u64 == self.groups * u64::from(self.p)
     }
 
+    /// The recovery size to use when the record is made again.
+    fn requested_percent(&self) -> u8 {
+        if self.percent > 0 {
+            return self.percent.min(100);
+        }
+        // Small archives round up to far more parity than was asked for.
+        let actual = (u64::from(self.p) * 100 / u64::from(self.k)).clamp(1, 100) as u8;
+        if self.k >= 32 {
+            actual
+        } else {
+            actual.min(10)
+        }
+    }
+
     /// Read data shard `number`, padded to full size.
     fn read_data(&self, src: &mut Volumes, number: u64) -> Result<Vec<u8>> {
         let size = u64::from(self.shard);
@@ -106,6 +128,12 @@ impl Head {
 /// Where the protected archive ends, if the file carries a recovery record.
 pub(crate) fn protected_length(src: &mut Volumes) -> Result<Option<u64>> {
     Ok(locate(src)?.map(|(head, _)| head.protected))
+}
+
+/// The recovery size of an archive, if it carries a record.
+pub(crate) fn percent_of(path: &Path) -> Result<Option<u8>> {
+    let mut src = Volumes::open(path)?;
+    Ok(locate(&mut src)?.map(|(head, _)| head.requested_percent()))
 }
 
 /// Find a readable header: the front copy, the back copy, or by scanning.
@@ -188,6 +216,7 @@ pub(crate) fn protect(path: &Path, percent: u8, progress: &Progress) -> Result<R
         p: p as u32,
         data_hashes: vec![[0; 16]; n as usize],
         parity_hashes: Vec::new(),
+        percent,
     };
 
     progress.set_total(protected);
@@ -332,8 +361,7 @@ pub(crate) fn repair(path: &Path, output: &Path, progress: &Progress) -> Result<
     }
     out.commit()?;
 
-    let percent = (p * 100 / k).clamp(1, 100) as u8;
-    protect(output, percent, &Progress::new())?;
+    protect(output, head.requested_percent(), &Progress::new())?;
     Ok(Report {
         message: if repaired == 0 {
             "No damaged data was found; wrote a clean copy".to_string()

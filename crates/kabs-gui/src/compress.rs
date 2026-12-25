@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use kabs_core::{Codec, CompressOptions, Format, Job};
 
+use crate::lang::{button_text, colored, heading, shaped, sized, weak, Lang};
 use crate::util::size;
 
 const FORMATS: [Format; 6] = [
@@ -15,21 +16,32 @@ const FORMATS: [Format; 6] = [
     Format::TarXz,
     Format::TarZst,
 ];
-const LEVELS: [&str; 6] = ["Store", "Fastest", "Fast", "Normal", "Maximum", "Ultra"];
-const CODECS: [(Codec, &str); 6] = [
-    (Codec::Auto, "Automatic"),
-    (Codec::Zstd, "Zstandard (fast)"),
-    (Codec::Lzma2, "LZMA2 (small)"),
-    (Codec::Brotli, "Brotli (text)"),
-    (Codec::Best, "Best of all three (slow)"),
-    (Codec::Store, "No compression"),
+const LEVELS: [(&str, &str); 6] = [
+    ("Store", "تخزين فقط"),
+    ("Fastest", "الأسرع"),
+    ("Fast", "سريع"),
+    ("Normal", "عادي"),
+    ("Maximum", "أقصى"),
+    ("Ultra", "فائق"),
 ];
-const SPLITS: [(u64, &str); 5] = [
-    (0, "Do not split"),
-    (25, "25 MB (e-mail)"),
-    (100, "100 MB"),
-    (700, "700 MB (CD)"),
-    (4000, "4000 MB (FAT32)"),
+const CODECS: [(Codec, &str, &str); 6] = [
+    (Codec::Auto, "Automatic", "تلقائي"),
+    (Codec::Zstd, "Zstandard (fast)", "Zstandard (سريع)"),
+    (Codec::Lzma2, "LZMA2 (small)", "LZMA2 (أصغر حجم)"),
+    (Codec::Brotli, "Brotli (text)", "Brotli (للنصوص)"),
+    (
+        Codec::Best,
+        "Best of all three (slow)",
+        "أفضل الثلاثة (بطيء)",
+    ),
+    (Codec::Store, "No compression", "بدون ضغط"),
+];
+const SPLITS: [(u64, &str, &str); 5] = [
+    (0, "Do not split", "بدون تقسيم"),
+    (25, "25 MB (e-mail)", "25 MB (البريد)"),
+    (100, "100 MB", "100 MB"),
+    (700, "700 MB (CD)", "700 MB (أسطوانة)"),
+    (4000, "4000 MB (FAT32)", "4000 MB (FAT32)"),
 ];
 
 #[derive(Default)]
@@ -61,7 +73,8 @@ impl Form {
                 continue;
             }
             let note = match path.metadata() {
-                Ok(m) if m.is_dir() => "folder".to_string(),
+                // Folders are labelled when shown, in the chosen language.
+                Ok(m) if m.is_dir() => String::new(),
                 Ok(m) => size(m.len()),
                 Err(_) => continue,
             };
@@ -128,49 +141,62 @@ impl Form {
         )
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui) -> Action {
+    pub fn show(&mut self, ui: &mut egui::Ui, lang: Lang) -> Action {
         let mut action = Action::None;
-        ui.horizontal(|ui| {
-            if ui.button("< Back").clicked() {
+        lang.row(ui, |ui| {
+            let back = button_text(ui, lang.t("< Back", "رجوع"));
+            if ui.button(back).clicked() {
                 action = Action::Back;
             }
-            ui.heading("New archive");
+            ui.label(heading(ui, lang.t("New archive", "أرشيف جديد")));
         });
         ui.separator();
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
-                self.input_list(ui);
-                ui.separator();
-                self.option_grid(ui);
-                ui.add_space(8.0);
-                let mismatch = self.password != self.repeat;
-                if mismatch {
-                    ui.colored_label(ui.visuals().warn_fg_color, "The passwords do not match.");
-                }
-                let ready = !self.inputs.is_empty() && !self.output.trim().is_empty() && !mismatch;
-                let button = egui::Button::new(egui::RichText::new("Compress").size(18.0));
-                if ui.add_enabled(ready, button).clicked() {
-                    let (job, sfx) = self.job();
-                    action = Action::Start(Box::new(job), sfx);
-                }
+                ui.with_layout(lang.column(), |ui| {
+                    self.input_list(ui, lang);
+                    ui.separator();
+                    self.options_form(ui, lang);
+                    ui.add_space(8.0);
+                    let mismatch = self.password != self.repeat;
+                    if mismatch {
+                        let text =
+                            lang.t("The passwords do not match.", "كلمتا المرور غير متطابقتين.");
+                        ui.label(colored(ui, text, ui.visuals().warn_fg_color));
+                    }
+                    let ready =
+                        !self.inputs.is_empty() && !self.output.trim().is_empty() && !mismatch;
+                    let button = egui::Button::new(sized(ui, lang.t("Compress", "ضغط"), 18.0));
+                    if ui.add_enabled(ready, button).clicked() {
+                        let (job, sfx) = self.job();
+                        action = Action::Start(Box::new(job), sfx);
+                    }
+                });
             });
         action
     }
 
-    fn input_list(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if ui.button("Add files").clicked() {
+    fn input_list(&mut self, ui: &mut egui::Ui, lang: Lang) {
+        lang.row(ui, |ui| {
+            if ui
+                .button(button_text(ui, lang.t("Add files", "إضافة ملفات")))
+                .clicked()
+            {
                 if let Some(files) = rfd::FileDialog::new().pick_files() {
                     self.add(files);
                 }
             }
-            if ui.button("Add folder").clicked() {
+            if ui
+                .button(button_text(ui, lang.t("Add folder", "إضافة مجلد")))
+                .clicked()
+            {
                 if let Some(folders) = rfd::FileDialog::new().pick_folders() {
                     self.add(folders);
                 }
             }
-            ui.weak("or drag them onto this window");
+            let hint = lang.t("or drag them onto this window", "أو اسحبها إلى هذه النافذة");
+            ui.label(weak(ui, hint));
         });
         let mut remove = None;
         egui::ScrollArea::vertical()
@@ -178,12 +204,18 @@ impl Form {
             .max_height(130.0)
             .show(ui, |ui| {
                 for (i, (path, note)) in self.inputs.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        if ui.small_button("x").on_hover_text("Remove").clicked() {
+                    lang.row(ui, |ui| {
+                        let hint = lang.t("Remove", "إزالة");
+                        if ui.small_button("x").on_hover_text(hint).clicked() {
                             remove = Some(i);
                         }
-                        ui.label(path.to_string_lossy());
-                        ui.weak(note);
+                        ui.label(shaped(ui, &path.to_string_lossy()));
+                        let note = if note.is_empty() {
+                            lang.t("folder", "مجلد")
+                        } else {
+                            note.as_str()
+                        };
+                        ui.label(weak(ui, note));
                     });
                 }
             });
@@ -193,115 +225,135 @@ impl Form {
         }
     }
 
-    fn option_grid(&mut self, ui: &mut egui::Ui) {
-        egui::Grid::new("options")
-            .num_columns(2)
-            .spacing([14.0, 8.0])
-            .show(ui, |ui| {
-                ui.label("Save as");
-                ui.horizontal(|ui| {
-                    let field = egui::TextEdit::singleline(&mut self.output).desired_width(440.0);
-                    self.named |= ui.add(field).changed();
-                    if ui.button("Browse").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().save_file() {
-                            self.output = path.to_string_lossy().into_owned();
-                            self.named = true;
+    fn options_form(&mut self, ui: &mut egui::Ui, lang: Lang) {
+        lang.field(ui, lang.t("Save as", "حفظ باسم"), |ui| {
+            let field = egui::TextEdit::singleline(&mut self.output).desired_width(430.0);
+            self.named |= ui.add(field).changed();
+            if ui
+                .button(button_text(ui, lang.t("Browse", "استعراض")))
+                .clicked()
+            {
+                if let Some(path) = rfd::FileDialog::new().save_file() {
+                    self.output = path.to_string_lossy().into_owned();
+                    self.named = true;
+                }
+            }
+        });
+
+        lang.field(ui, lang.t("Format", "الصيغة"), |ui| {
+            for format in FORMATS {
+                let chosen = self.options.format == format;
+                if ui.selectable_label(chosen, format.extension()).clicked() {
+                    self.set_format(format);
+                }
+            }
+        });
+
+        lang.field(ui, lang.t("Level", "مستوى الضغط"), |ui| {
+            let (en, ar) = LEVELS[usize::from(self.options.level).min(5)];
+            ui.add(egui::Slider::new(&mut self.options.level, 0..=5).show_value(false));
+            ui.label(shaped(ui, lang.t(en, ar)));
+        });
+
+        let kabs = self.options.format == Format::Kabs;
+        if kabs {
+            lang.field(ui, lang.t("Method", "الطريقة"), |ui| {
+                let current = CODECS.iter().find(|c| c.0 == self.options.codec);
+                let shown = current.map_or("", |c| lang.t(c.1, c.2));
+                egui::ComboBox::from_id_salt("codec")
+                    .selected_text(shaped(ui, shown))
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
+                        for (codec, en, ar) in CODECS {
+                            let name = shaped(ui, lang.t(en, ar));
+                            ui.selectable_value(&mut self.options.codec, codec, name);
                         }
-                    }
-                });
-                ui.end_row();
+                    });
+            });
+        }
 
-                ui.label("Format");
-                ui.horizontal(|ui| {
-                    for format in FORMATS {
-                        let chosen = self.options.format == format;
-                        if ui.selectable_label(chosen, format.extension()).clicked() {
-                            self.set_format(format);
-                        }
-                    }
-                });
-                ui.end_row();
+        if matches!(
+            self.options.format,
+            Format::Kabs | Format::Zip | Format::SevenZ
+        ) {
+            lang.field(ui, lang.t("Password", "كلمة المرور"), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
+            });
+            lang.field(
+                ui,
+                lang.t("Repeat password", "تأكيد كلمة المرور"),
+                |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.repeat).password(true));
+                },
+            );
+        } else {
+            self.password.clear();
+            self.repeat.clear();
+        }
 
-                ui.label("Level");
-                let level = usize::from(self.options.level);
-                ui.add(
-                    egui::Slider::new(&mut self.options.level, 0..=5)
-                        .show_value(false)
-                        .text(LEVELS[level.min(5)]),
-                );
-                ui.end_row();
+        lang.field(ui, lang.t("Leave out", "استثناء"), |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.exclude)
+                    .hint_text("*.tmp; node_modules")
+                    .desired_width(300.0),
+            );
+        });
 
-                let kabs = self.options.format == Format::Kabs;
-                if kabs {
-                    ui.label("Method");
-                    let current = CODECS.iter().find(|(c, _)| *c == self.options.codec);
-                    egui::ComboBox::from_id_salt("codec")
-                        .selected_text(current.map_or("", |c| c.1))
+        if !kabs {
+            return;
+        }
+        lang.field(
+            ui,
+            lang.t("Split into volumes", "تقسيم إلى أجزاء"),
+            |ui| {
+                ui.add_enabled_ui(!self.sfx, |ui| {
+                    let current = SPLITS.iter().find(|s| s.0 == self.split_mb);
+                    let shown = current.map_or("", |s| lang.t(s.1, s.2));
+                    egui::ComboBox::from_id_salt("split")
+                        .selected_text(shaped(ui, shown))
                         .width(220.0)
                         .show_ui(ui, |ui| {
-                            for (codec, name) in CODECS {
-                                ui.selectable_value(&mut self.options.codec, codec, name);
+                            for (mb, en, ar) in SPLITS {
+                                let name = shaped(ui, lang.t(en, ar));
+                                ui.selectable_value(&mut self.split_mb, mb, name);
                             }
                         });
-                    ui.end_row();
-                }
+                });
+            },
+        );
 
-                if matches!(
-                    self.options.format,
-                    Format::Kabs | Format::Zip | Format::SevenZ
-                ) {
-                    ui.label("Password");
-                    ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
-                    ui.end_row();
-                    ui.label("Repeat password");
-                    ui.add(egui::TextEdit::singleline(&mut self.repeat).password(true));
-                    ui.end_row();
-                } else {
-                    self.password.clear();
-                    self.repeat.clear();
-                }
-
-                ui.label("Leave out");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.exclude)
-                        .hint_text("*.tmp; node_modules")
-                        .desired_width(300.0),
+        lang.field(
+            ui,
+            lang.t("Recovery record", "سجل الاسترداد"),
+            |ui| {
+                let slider =
+                    egui::Slider::new(&mut self.options.recovery_percent, 0..=30).suffix("%");
+                let hint = lang.t(
+                    "Extra data that lets a damaged archive be repaired",
+                    "بيانات إضافية تسمح بإصلاح الأرشيف التالف",
                 );
-                ui.end_row();
+                ui.add_enabled(!self.sfx, slider)
+                    .on_hover_text(shaped(ui, hint));
+            },
+        );
 
-                if kabs {
-                    ui.label("Split into volumes");
-                    ui.add_enabled_ui(!self.sfx, |ui| {
-                        let current = SPLITS.iter().find(|s| s.0 == self.split_mb);
-                        egui::ComboBox::from_id_salt("split")
-                            .selected_text(current.map_or("", |s| s.1))
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                for (mb, name) in SPLITS {
-                                    ui.selectable_value(&mut self.split_mb, mb, name);
-                                }
-                            });
-                    });
-                    ui.end_row();
-
-                    ui.label("Recovery record");
-                    ui.add_enabled(
-                        !self.sfx,
-                        egui::Slider::new(&mut self.options.recovery_percent, 0..=30).suffix("%"),
-                    )
-                    .on_hover_text("Extra data that lets a damaged archive be repaired");
-                    ui.end_row();
-
-                    ui.label("Options");
-                    ui.vertical(|ui| {
-                        ui.checkbox(&mut self.options.solid, "Solid (smaller)");
-                        ui.checkbox(&mut self.options.dedup, "Store duplicate data once");
-                        if cfg!(windows) {
-                            ui.checkbox(&mut self.sfx, "Self-extracting program (.exe)");
-                        }
-                    });
-                    ui.end_row();
-                }
+        let solid = lang.t("Solid (smaller)", "ضغط متصل (أصغر)");
+        let dedup = lang.t("Store duplicate data once", "تخزين المكرر مرة واحدة");
+        let program = lang.t(
+            "Self-extracting program (.exe)",
+            "ملف ذاتي الفك (\u{200E}.exe)",
+        );
+        lang.field(ui, lang.t("Options", "خيارات"), |ui| {
+            let text = shaped(ui, solid);
+            ui.checkbox(&mut self.options.solid, text);
+            let text = shaped(ui, dedup);
+            ui.checkbox(&mut self.options.dedup, text);
+        });
+        if cfg!(windows) {
+            lang.field(ui, "", |ui| {
+                let text = shaped(ui, program);
+                ui.checkbox(&mut self.sfx, text);
             });
+        }
     }
 }

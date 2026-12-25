@@ -2,6 +2,7 @@
 
 pub(crate) mod create;
 pub(crate) mod extract;
+pub(crate) mod update;
 
 use std::path::Path;
 
@@ -189,14 +190,14 @@ impl Archive {
         })
     }
 
-    /// Read, decrypt, decompress and check one block.
-    pub fn read_block(&self, src: &mut Volumes, number: u32) -> Result<Vec<u8>> {
+    /// Read and decrypt one block, leaving it compressed.
+    pub fn read_packed(&self, src: &mut Volumes, number: u32) -> Result<Vec<u8>> {
         let block = self.index.blocks[number as usize];
         if block.stored_len > u64::from(MAX_BLOCK) * 2 {
             return Err(Error::corrupt("a block is implausibly large"));
         }
         let stored = src.read_at(block.offset, block.stored_len as usize)?;
-        let packed = match &self.cipher {
+        Ok(match &self.cipher {
             Some(c) => c
                 .open(&stored, &block_aad(&self.header.id, number))
                 .map_err(|_| {
@@ -205,7 +206,13 @@ impl Archive {
                     ))
                 })?,
             None => stored,
-        };
+        })
+    }
+
+    /// Read, decrypt, decompress and check one block.
+    pub fn read_block(&self, src: &mut Volumes, number: u32) -> Result<Vec<u8>> {
+        let packed = self.read_packed(src, number)?;
+        let block = self.index.blocks[number as usize];
         let codec = crate::Codec::from_id(block.codec)?;
         let raw = crate::codec::decode_block(codec, &packed, block.raw_len as usize)
             .map_err(|e| Error::corrupt(format!("block {number}: {e}")))?;

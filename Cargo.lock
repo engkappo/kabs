@@ -1942,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-android"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jni",
  "kabs-core",
@@ -1951,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "kabs-core",
@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "blake3",
@@ -1987,11 +1987,13 @@ dependencies = [
 
 [[package]]
 name = "kabs-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "kabs-core",
  "rfd",
+ "sys-locale",
+ "unicode-bidi",
  "winresource",
 ]
 
@@ -3778,6 +3780,12 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
 
 [[package]]
 name = "unicode-general-category"

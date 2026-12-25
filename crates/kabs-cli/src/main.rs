@@ -54,6 +54,30 @@ enum Command {
         #[command(flatten)]
         password: PasswordArgs,
     },
+    /// Add files to a kabs or zip archive, replacing ones of the same name.
+    #[command(visible_alias = "u")]
+    Add {
+        archive: PathBuf,
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Folder inside the archive to put them in.
+        #[arg(long, default_value = "")]
+        into: String,
+        /// Compression level for the new data.
+        #[arg(short, long, default_value_t = 3, value_parser = clap::value_parser!(u8).range(0..=5))]
+        level: u8,
+        #[command(flatten)]
+        password: PasswordArgs,
+    },
+    /// Delete files or folders from a kabs or zip archive.
+    #[command(visible_alias = "d")]
+    Delete {
+        archive: PathBuf,
+        #[arg(required = true)]
+        names: Vec<String>,
+        #[command(flatten)]
+        password: PasswordArgs,
+    },
     /// Add a recovery record so damage can be repaired later.
     Protect {
         archive: PathBuf,
@@ -330,6 +354,40 @@ fn execute(command: Command) -> Result<(), Error> {
                 run(&Job::Test {
                     archive: archive.clone(),
                     password,
+                })
+            })?);
+        }
+        Command::Add {
+            archive,
+            inputs,
+            into,
+            level,
+            password,
+        } => {
+            finish(with_password(&password, |password| {
+                run(&Job::Update {
+                    archive: archive.clone(),
+                    add: inputs.clone(),
+                    into: into.clone(),
+                    remove: Vec::new(),
+                    password,
+                    level,
+                })
+            })?);
+        }
+        Command::Delete {
+            archive,
+            names,
+            password,
+        } => {
+            finish(with_password(&password, |password| {
+                run(&Job::Update {
+                    archive: archive.clone(),
+                    add: Vec::new(),
+                    into: String::new(),
+                    remove: names.clone(),
+                    password,
+                    level: 3,
                 })
             })?);
         }

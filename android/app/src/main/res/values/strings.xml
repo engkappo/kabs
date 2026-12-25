@@ -15,6 +15,11 @@
     <string name="recovery">Recovery record</string>
     <string name="split">Split into volumes</string>
     <string name="none">None</string>
+    <string name="add_files">Add files</string>
+    <string name="add_n">Add (%1$d)</string>
+    <string name="add_to">Choose files to add to %1$s</string>
+    <string name="delete_n">Delete (%1$d)</string>
+    <string name="confirm_delete">Delete the %1$d selected items from the archive?</string>
     <string name="extract_all">Extract all</string>
     <string name="extract_n">Extract (%1$d)</string>
     <string name="extract_to">Extract to</string>

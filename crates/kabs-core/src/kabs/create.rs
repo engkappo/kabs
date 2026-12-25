@@ -18,11 +18,20 @@ use crate::job::{CompressOptions, Report};
 use crate::paths::{collect, now, Input};
 use crate::{Codec, Error, Progress, Result};
 
-/// A block of raw data waiting to be compressed.
-struct Raw {
-    number: u32,
-    group: Group,
-    data: Vec<u8>,
+/// A block waiting for a worker thread.
+enum Work {
+    /// New data to compress.
+    Compress {
+        number: u32,
+        group: Group,
+        data: Vec<u8>,
+    },
+    /// An already compressed block carried over from the archive being edited.
+    Ready {
+        number: u32,
+        block: Block,
+        packed: Vec<u8>,
+    },
 }
 
 struct Packed {
@@ -32,37 +41,71 @@ struct Packed {
 }
 
 /// Collects chunks into the current solid block.
-struct Packer<'a> {
+pub(super) struct Packer<'a> {
     dedup: Option<HashMap<[u8; 32], u32>>,
     chunks: Vec<Chunk>,
     buffer: Vec<u8>,
     group: Group,
     number: u32,
     block_size: usize,
-    out: SyncSender<Raw>,
+    out: SyncSender<Work>,
     progress: &'a Progress,
     saved: u64,
 }
 
 impl Packer<'_> {
-    fn flush(&mut self) -> Result<()> {
-        if self.buffer.is_empty() {
-            return Ok(());
-        }
-        let data = std::mem::take(&mut self.buffer);
+    fn send(&mut self, work: Work) -> Result<()> {
         // A closed channel means a worker failed; its error is reported instead.
-        self.out
-            .send(Raw {
-                number: self.number,
-                group: self.group,
-                data,
-            })
-            .map_err(|_| Error::Cancelled)?;
+        self.out.send(work).map_err(|_| Error::Cancelled)?;
         self.number += 1;
         Ok(())
     }
 
-    fn add(&mut self, data: &[u8]) -> Result<u32> {
+    pub(super) fn flush(&mut self) -> Result<()> {
+        if self.buffer.is_empty() {
+            return Ok(());
+        }
+        let data = std::mem::take(&mut self.buffer);
+        self.send(Work::Compress {
+            number: self.number,
+            group: self.group,
+            data,
+        })
+    }
+
+    /// Start a new block when the next data is of a different kind.
+    pub(super) fn switch_to(&mut self, group: Group) -> Result<()> {
+        if group != self.group {
+            self.flush()?;
+            self.group = group;
+        }
+        Ok(())
+    }
+
+    /// Carry a whole compressed block over, returning its new number.
+    pub(super) fn copy_block(&mut self, block: Block, packed: Vec<u8>) -> Result<u32> {
+        self.flush()?;
+        let number = self.number;
+        self.send(Work::Ready {
+            number,
+            block,
+            packed,
+        })?;
+        Ok(number)
+    }
+
+    /// Record a chunk that lives inside a copied block. Giving its bytes lets
+    /// later files with the same content reuse it.
+    pub(super) fn keep_chunk(&mut self, chunk: Chunk, data: Option<&[u8]>) -> Result<u32> {
+        let id = u32::try_from(self.chunks.len()).map_err(Error::other)?;
+        self.chunks.push(chunk);
+        if let (Some(map), Some(data)) = (&mut self.dedup, data) {
+            map.entry(*blake3::hash(data).as_bytes()).or_insert(id);
+        }
+        Ok(id)
+    }
+
+    pub(super) fn add(&mut self, data: &[u8]) -> Result<u32> {
         self.progress.check()?;
         let hash = self.dedup.as_ref().map(|_| *blake3::hash(data).as_bytes());
         if let (Some(map), Some(hash)) = (&self.dedup, &hash) {
@@ -86,6 +129,28 @@ impl Packer<'_> {
             map.insert(hash, id);
         }
         Ok(id)
+    }
+
+    /// Add one input file or folder and describe it as an entry.
+    pub(super) fn add_input(&mut self, input: &Input, solid: bool) -> Result<Entry> {
+        self.progress.check()?;
+        let mut entry = Entry {
+            path: input.name.clone(),
+            is_dir: input.is_dir,
+            size: 0,
+            mtime: input.mtime,
+            mode: input.mode,
+            chunks: Vec::new(),
+        };
+        if !input.is_dir {
+            self.progress.set_current(&input.name);
+            if !solid {
+                self.flush()?;
+            }
+            self.switch_to(group_of_name(&input.name))?;
+            (entry.size, entry.chunks) = self.add_file(input)?;
+        }
+        Ok(entry)
     }
 
     fn add_file(&mut self, input: &Input) -> Result<(u64, Vec<u32>)> {
@@ -112,6 +177,27 @@ impl Packer<'_> {
     }
 }
 
+pub(super) fn group_of_name(name: &str) -> Group {
+    let ext = Path::new(name)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    group_of(&ext)
+}
+
+/// Similar files next to each other compress much better in solid blocks.
+pub(super) fn sort_for_solid(files: &mut [Input]) {
+    files.sort_by_cached_key(|f| {
+        let path = Path::new(&f.name);
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let stem = path.file_name().map(|n| n.to_string_lossy().to_lowercase());
+        (!f.is_dir, group_of(&ext), ext, stem, f.name.clone())
+    });
+}
+
 struct Settings<'a> {
     codec: Codec,
     preset: Preset,
@@ -119,8 +205,45 @@ struct Settings<'a> {
     id: [u8; 16],
 }
 
+impl Settings<'_> {
+    fn finish(&self, work: Work, progress: &Progress) -> Result<Packed> {
+        let (number, mut block, mut stored) = match work {
+            Work::Compress {
+                number,
+                group,
+                data,
+            } => {
+                let hash = *blake3::hash(&data).as_bytes();
+                let (codec, stored) = encode_block(self.codec, &data, &self.preset, group)?;
+                let block = Block {
+                    raw_len: data.len() as u32,
+                    codec: codec.id(),
+                    hash,
+                    ..Block::default()
+                };
+                (number, block, stored)
+            }
+            Work::Ready {
+                number,
+                block,
+                packed,
+            } => (number, block, packed),
+        };
+        if let Some(cipher) = self.cipher {
+            stored = cipher.seal(&stored, &block_aad(&self.id, number))?;
+        }
+        block.stored_len = stored.len() as u64;
+        progress.add(u64::from(block.raw_len));
+        Ok(Packed {
+            number,
+            block,
+            stored,
+        })
+    }
+}
+
 fn compress_worker(
-    input: &Mutex<Receiver<Raw>>,
+    input: &Mutex<Receiver<Work>>,
     output: SyncSender<Result<Packed>>,
     settings: &Settings<'_>,
     progress: &Progress,
@@ -131,27 +254,10 @@ fn compress_worker(
             Ok(rx) => rx.recv(),
             Err(_) => return,
         };
-        let Ok(raw) = next else { return };
-        let packed = progress.check().and_then(|()| {
-            let hash = *blake3::hash(&raw.data).as_bytes();
-            let (codec, mut stored) =
-                encode_block(settings.codec, &raw.data, &settings.preset, raw.group)?;
-            if let Some(cipher) = settings.cipher {
-                stored = cipher.seal(&stored, &block_aad(&settings.id, raw.number))?;
-            }
-            progress.add(raw.data.len() as u64);
-            Ok(Packed {
-                number: raw.number,
-                block: Block {
-                    offset: 0,
-                    stored_len: stored.len() as u64,
-                    raw_len: raw.data.len() as u32,
-                    codec: codec.id(),
-                    hash,
-                },
-                stored,
-            })
-        });
+        let Ok(work) = next else { return };
+        let packed = progress
+            .check()
+            .and_then(|()| settings.finish(work, progress));
         if output.send(packed).is_err() {
             return;
         }
@@ -178,67 +284,60 @@ fn thread_count(requested: usize, preset: &Preset) -> usize {
     wanted.min(budget / per_thread.max(1)).max(1)
 }
 
-pub(crate) fn create(
-    inputs: &[PathBuf],
-    output: &Path,
-    options: &CompressOptions,
-    progress: &Progress,
-) -> Result<Report> {
-    let mut warnings = Vec::new();
-    let skip = [output.to_path_buf(), with_suffix(output, ".part")];
-    let mut files = collect(inputs, &options.exclude, &skip, &mut warnings)?;
-    if files.is_empty() {
-        return Err(Error::other("there is nothing to compress"));
-    }
-    // Similar files next to each other compress much better in solid blocks.
-    files.sort_by_cached_key(|f| {
-        let path = Path::new(&f.name);
-        let ext = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        let stem = path.file_name().map(|n| n.to_string_lossy().to_lowercase());
-        (!f.is_dir, group_of(&ext), ext, stem, f.name.clone())
-    });
-    let total: u64 = files.iter().map(|f| f.size).sum();
-    progress.set_total(total.saturating_mul(2));
+/// Everything needed to write one archive file.
+pub(super) struct Plan<'a> {
+    pub output: &'a Path,
+    pub volume_size: Option<u64>,
+    pub header: &'a Header,
+    pub cipher: Option<&'a Cipher>,
+    pub codec: Codec,
+    pub level: u8,
+    pub threads: usize,
+    pub dedup: bool,
+    pub comment: String,
+}
 
-    let level = options.level.min(5);
-    let mut settings_preset = preset(level);
+pub(super) struct Written {
+    /// The archive, or its first volume.
+    pub path: PathBuf,
+    pub size: u64,
+    /// Bytes not stored again because they were duplicates.
+    pub saved: u64,
+    pub files: u64,
+}
+
+/// Write an archive whose contents `fill` feeds to the packer. The output only
+/// appears under its real name once everything has succeeded.
+pub(super) fn write_archive(
+    plan: Plan<'_>,
+    progress: &Progress,
+    fill: impl FnOnce(&mut Packer<'_>) -> Result<Vec<Entry>>,
+) -> Result<Written> {
+    let mut settings_preset = preset(plan.level.min(5));
     if cfg!(target_os = "android") {
         settings_preset.block_size = settings_preset.block_size.min(16 << 20);
     }
-    let kdf = match options.password.as_deref().filter(|p| !p.is_empty()) {
-        Some(_) => Some(KdfParams::fresh()?),
-        None => None,
-    };
-    let header = Header { id: random()?, kdf };
-    let cipher = match (&header.kdf, &options.password) {
-        (Some(k), Some(p)) => Some(Cipher::derive(p, k)?),
-        _ => None,
-    };
     let settings = Settings {
-        codec: options.codec,
+        codec: plan.codec,
         preset: settings_preset,
-        cipher: cipher.as_ref(),
-        id: header.id,
+        cipher: plan.cipher,
+        id: plan.header.id,
     };
-    let threads = thread_count(options.threads, &settings.preset);
+    let threads = thread_count(plan.threads, &settings.preset);
 
-    let mut out = OutputFile::create(output, options.volume_size)?;
-    out.write_all(&header.to_bytes())?;
+    let mut out = OutputFile::create(plan.output, plan.volume_size)?;
+    out.write_all(&plan.header.to_bytes())?;
 
-    let (raw_tx, raw_rx) = sync_channel::<Raw>(threads);
+    let (work_tx, work_rx) = sync_channel::<Work>(threads);
     let (packed_tx, packed_rx) = sync_channel::<Result<Packed>>(threads);
-    let raw_rx = Mutex::new(raw_rx);
-    let mut entries = Vec::with_capacity(files.len());
+    let work_rx = Mutex::new(work_rx);
 
-    let (chunks, blocks, saved) = std::thread::scope(|scope| {
+    let (entries, chunks, blocks, saved) = std::thread::scope(|scope| {
         let settings = &settings;
-        let raw_rx = &raw_rx;
+        let work_rx = &work_rx;
         for _ in 0..threads {
             let tx = packed_tx.clone();
-            scope.spawn(move || compress_worker(raw_rx, tx, settings, progress));
+            scope.spawn(move || compress_worker(work_rx, tx, settings, progress));
         }
         drop(packed_tx);
 
@@ -270,44 +369,20 @@ pub(crate) fn create(
         });
 
         let mut packer = Packer {
-            dedup: options.dedup.then(HashMap::new),
+            dedup: plan.dedup.then(HashMap::new),
             chunks: Vec::new(),
             buffer: Vec::new(),
             group: Group::Normal,
             number: 0,
             block_size: settings.preset.block_size,
-            out: raw_tx,
+            out: work_tx,
             progress,
             saved: 0,
         };
-        let packed = (|| -> Result<()> {
-            for input in &files {
-                progress.check()?;
-                let mut entry = Entry {
-                    path: input.name.clone(),
-                    is_dir: input.is_dir,
-                    size: 0,
-                    mtime: input.mtime,
-                    mode: input.mode,
-                    chunks: Vec::new(),
-                };
-                if !input.is_dir {
-                    progress.set_current(&input.name);
-                    let ext = Path::new(&input.name)
-                        .extension()
-                        .map(|e| e.to_string_lossy().to_lowercase())
-                        .unwrap_or_default();
-                    let group = group_of(&ext);
-                    if group != packer.group || !options.solid {
-                        packer.flush()?;
-                        packer.group = group;
-                    }
-                    (entry.size, entry.chunks) = packer.add_file(input)?;
-                }
-                entries.push(entry);
-            }
-            packer.flush()
-        })();
+        let entries = fill(&mut packer).and_then(|entries| {
+            packer.flush()?;
+            Ok(entries)
+        });
         let Packer {
             chunks,
             out: sender,
@@ -320,26 +395,26 @@ pub(crate) fn create(
             .join()
             .map_err(|_| Error::other("the writer thread crashed"))?;
         // A real write or compression error explains more than "cancelled".
-        match (packed, blocks) {
+        match (entries, blocks) {
             (_, Err(e)) => Err(e),
             (Err(e), _) => Err(e),
-            (Ok(()), Ok(blocks)) => Ok((chunks, blocks, saved)),
+            (Ok(entries), Ok(blocks)) => Ok((entries, chunks, blocks, saved)),
         }
     })?;
     progress.check()?;
 
-    let count = entries.iter().filter(|e| !e.is_dir).count() as u64;
+    let files = entries.iter().filter(|e| !e.is_dir).count() as u64;
     let index = Index {
         entries,
         chunks,
         blocks,
         created: now(),
-        comment: options.comment.clone(),
+        comment: plan.comment,
     };
     let raw = postcard::to_stdvec(&index).map_err(Error::other)?;
     let mut stored = zstd::bulk::compress(&raw, 19)?;
-    if let Some(cipher) = &cipher {
-        stored = cipher.seal(&stored, &index_aad(&header))?;
+    if let Some(cipher) = plan.cipher {
+        stored = cipher.seal(&stored, &index_aad(plan.header))?;
     }
     let offset = out.written();
     out.write_all(&stored)?;
@@ -349,18 +424,72 @@ pub(crate) fn create(
     out.write_all(blake3::hash(&stored).as_bytes())?;
     out.write_all(END_MAGIC)?;
     let size = out.written();
-    let first = out.commit()?;
+    let path = out.commit()?;
+    Ok(Written {
+        path,
+        size,
+        saved,
+        files,
+    })
+}
 
-    let mut message = format!("Created {} ({count} files)", first.display());
-    if saved > 0 {
-        message.push_str(&format!(", {saved} duplicate bytes stored once"));
+pub(crate) fn create(
+    inputs: &[PathBuf],
+    output: &Path,
+    options: &CompressOptions,
+    progress: &Progress,
+) -> Result<Report> {
+    let mut warnings = Vec::new();
+    let skip = [output.to_path_buf(), with_suffix(output, ".part")];
+    let mut files = collect(inputs, &options.exclude, &skip, &mut warnings)?;
+    if files.is_empty() {
+        return Err(Error::other("there is nothing to compress"));
+    }
+    sort_for_solid(&mut files);
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    progress.set_total(total.saturating_mul(2));
+
+    let kdf = match options.password.as_deref().filter(|p| !p.is_empty()) {
+        Some(_) => Some(KdfParams::fresh()?),
+        None => None,
+    };
+    let header = Header { id: random()?, kdf };
+    let cipher = match (&header.kdf, &options.password) {
+        (Some(k), Some(p)) => Some(Cipher::derive(p, k)?),
+        _ => None,
+    };
+    let plan = Plan {
+        output,
+        volume_size: options.volume_size,
+        header: &header,
+        cipher: cipher.as_ref(),
+        codec: options.codec,
+        level: options.level,
+        threads: options.threads,
+        dedup: options.dedup,
+        comment: options.comment.clone(),
+    };
+    let written = write_archive(plan, progress, |packer| {
+        files
+            .iter()
+            .map(|input| packer.add_input(input, options.solid))
+            .collect()
+    })?;
+
+    let mut message = format!(
+        "Created {} ({} files)",
+        written.path.display(),
+        written.files
+    );
+    if written.saved > 0 {
+        message.push_str(&format!(", {} duplicate bytes stored once", written.saved));
     }
     Ok(Report {
         message,
-        files: count,
+        files: written.files,
         bytes_in: total,
-        bytes_out: size,
+        bytes_out: written.size,
         warnings,
-        output: Some(first),
+        output: Some(written.path),
     })
 }

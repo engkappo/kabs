@@ -196,9 +196,8 @@ impl OutputFile {
         let parts = std::mem::take(&mut self.parts);
         let count = parts.len() as u32;
         for (part, name) in parts {
-            if name.exists() {
-                fs::remove_file(&name)?;
-            }
+            // Renaming over an existing file replaces it in one step, so an
+            // edited archive is never missing.
             fs::rename(part, name)?;
         }
         // A shorter rewrite must not leave old volumes that would be read back.

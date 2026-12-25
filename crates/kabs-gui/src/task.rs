@@ -51,7 +51,7 @@ impl Task {
     }
 
     pub fn list(ctx: &egui::Context, path: PathBuf, password: Option<String>) -> Self {
-        Self::spawn(ctx, "Opening archive", move |_| {
+        Self::spawn(ctx, "...", move |_| {
             let result = kabs_core::list(&path, password.as_deref());
             Done::Listed {
                 path,
@@ -61,8 +61,8 @@ impl Task {
         })
     }
 
-    pub fn bench(ctx: &egui::Context, file: PathBuf) -> Self {
-        Self::spawn(ctx, "Benchmarking", move |progress| {
+    pub fn bench(ctx: &egui::Context, title: &str, file: PathBuf) -> Self {
+        Self::spawn(ctx, title, move |progress| {
             let run = || {
                 use std::io::Read;
                 let mut sample = Vec::new();

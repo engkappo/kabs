@@ -4,6 +4,8 @@ An archiver for **Windows** and **Android**, written in Rust.
 
 ![Browsing an archive](docs/browse.png)
 
+![The same app in Arabic](docs/arabic.png)
+
 ## Download
 
 Get the latest build from the [Releases page](https://github.com/engkappo/kabs/releases/latest).
@@ -27,6 +29,8 @@ access", which it needs to compress and extract your files.
 | Extract | all of the above, plus `.rar`, `.gz`, `.xz`, `.zst`, `.bz2` |
 | Compression | Zstandard, LZMA2 and Brotli, six levels, automatic choice per block, "try all three" mode |
 | Smaller archives | solid blocks, files grouped by type, x86 filter for programs, duplicate data stored once (content-defined chunking) |
+| Editing | add, replace and delete files inside `.kabs` and `.zip`, also encrypted or split ones |
+| Languages | English and Arabic (right to left) on Windows and Android |
 | Safety | BLAKE3 checksum on every block, Reed-Solomon **recovery record** that repairs damaged archives |
 | Privacy | XChaCha20-Poly1305 with an Argon2id key; file names are encrypted too |
 | Extras | split volumes, self-extracting `.exe`, exclude patterns, multi-core, codec benchmark, Arabic file names |
@@ -43,6 +47,8 @@ kabs a backup.kabs Documents -l 4 --recovery 5 -P   # compress, protect, ask for
 kabs l backup.kabs -P                               # list
 kabs t backup.kabs -P                               # test
 kabs x backup.kabs -o restored -P                   # extract
+kabs add backup.kabs report.pdf --into docs -P       # add or replace files
+kabs delete backup.kabs docs/old.txt -P             # delete from the archive
 kabs repair damaged.kabs fixed.kabs                 # rebuild from the recovery record
 kabs a big.kabs videos --split 700m                 # split into volumes
 kabs sfx backup.kabs backup.exe                     # self-extracting program
@@ -64,11 +70,10 @@ data will differ; `kabs bench` shows what each codec does with it.
 
 ## Limits
 
-* Changing an existing archive (adding or deleting files) is not supported yet;
-  create a new one.
+* Only `.kabs` and `.zip` can be edited. Self-extracting programs cannot.
 * Symbolic links are skipped, never followed or restored.
-* The desktop app's own labels are in English; the Android app is in English and
-  Arabic.
+* In the Arabic desktop app, Arabic typed into a text box is edited left to
+  right. Names shown in lists are ordered correctly.
 * The desktop app needs OpenGL 2.0 or newer. Some virtual machines and remote
   desktops lack it; `kabs.exe` works everywhere.
 * Android may stop a long job if you switch away from the app.
@@ -100,10 +105,10 @@ Every push is built and tested by [GitHub Actions](.github/workflows/build.yml),
 including an install/uninstall run on Windows and native tests on an Android
 emulator. Pushing a tag such as `v0.1.0` publishes a release.
 
-To sign Android releases with your own key, add the repository secrets
-`KABS_KEYSTORE_BASE64`, `KABS_KEYSTORE_PASSWORD` and `KABS_KEY_ALIAS`. Without
-them each build is signed with a temporary debug key, and Android will ask you to
-uninstall the old version before installing a new one.
+To sign Android releases with your own key, run `tools/make-signing-key.ps1`
+once: it creates the key on your computer and stores it in the repository's
+secrets. Without it each build is signed with a temporary debug key, and Android
+asks you to uninstall the old version before installing a new one.
 
 ## Layout
 

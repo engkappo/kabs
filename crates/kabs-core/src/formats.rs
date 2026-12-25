@@ -10,6 +10,7 @@ use sevenz_rust2::{ArchiveEntry, ArchiveReader, ArchiveWriter, Password};
 use crate::io_util::{with_suffix, OutputFile};
 use crate::job::{CompressOptions, Format, ListEntry, Listing, Report};
 use crate::kabs::extract::{selected, Overwrite, Targets};
+use crate::kabs::update::{inputs_for, survivors, Changes};
 use crate::paths::{collect, safe_join, Input};
 use crate::{Error, Progress, Result};
 
@@ -373,6 +374,86 @@ pub(crate) fn extract(
     })
 }
 
+/// Add and delete files inside a zip. Entries that stay are copied without
+/// being decompressed.
+pub(crate) fn update_zip(path: &Path, changes: Changes<'_>, progress: &Progress) -> Result<Report> {
+    let mut old = open_zip(path)?;
+    let mut names = Vec::new();
+    let mut encrypted = None;
+    for i in 0..old.len() {
+        let file = old.by_index_raw(i).map_err(Error::other)?;
+        if file.encrypted() && !file.is_dir() {
+            encrypted.get_or_insert(i);
+        }
+        let name = file.name().map_err(Error::other)?.replace('\\', "/");
+        names.push((name.trim_end_matches('/').to_string(), file.is_dir()));
+    }
+
+    let password = changes.password.filter(|p| !p.is_empty());
+    let mut warnings = Vec::new();
+    let new = if changes.add.is_empty() {
+        Vec::new()
+    } else {
+        inputs_for(changes.add, changes.into, path, &mut warnings)?
+    };
+    // New files must not end up unprotected, or behind a second password.
+    if let (Some(i), false) = (encrypted, new.is_empty()) {
+        let password = password.ok_or(Error::PasswordRequired)?;
+        let mut file = old
+            .by_index_decrypt(i, password.as_bytes())
+            .map_err(|_| Error::WrongPassword)?;
+        io::copy(&mut file, &mut io::sink()).map_err(|_| Error::WrongPassword)?;
+    }
+
+    let keep = survivors(
+        names.iter().map(|(n, d)| (n.as_str(), *d)),
+        &new,
+        changes.remove,
+    )?;
+    if new.is_empty() && keep.iter().all(|&k| k) {
+        return Err(Error::other("there is nothing to change"));
+    }
+    let removed = names
+        .iter()
+        .zip(&keep)
+        .filter(|((_, is_dir), &kept)| !kept && !is_dir)
+        .count();
+    let total: u64 = new.iter().map(|f| f.size).sum();
+    progress.set_total(total);
+
+    let temp = with_suffix(path, ".part");
+    let written = (|| -> Result<()> {
+        let mut zip = zip::ZipWriter::new(BufWriter::new(File::create(&temp)?));
+        for (i, _) in keep.iter().enumerate().filter(|(_, &k)| k) {
+            progress.check()?;
+            let file = old.by_index_raw(i).map_err(Error::other)?;
+            zip.raw_copy_file(file).map_err(Error::other)?;
+        }
+        add_to_zip(&mut zip, &new, changes.level.min(5), password, progress)?;
+        zip.finish().map_err(Error::other)?.flush()?;
+        Ok(())
+    })();
+    // Close the old file before replacing it.
+    drop(old);
+    if let Err(e) = written.and_then(|()| Ok(fs::rename(&temp, path)?)) {
+        let _ = fs::remove_file(&temp);
+        return Err(e);
+    }
+
+    let added = new.iter().filter(|f| !f.is_dir).count();
+    Ok(Report {
+        message: format!(
+            "Updated {}: {added} files added, {removed} removed or replaced",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        files: added as u64,
+        bytes_in: total,
+        bytes_out: fs::metadata(path)?.len(),
+        warnings,
+        output: Some(path.to_path_buf()),
+    })
+}
+
 /// Create a zip, 7z or compressed tar.
 pub(crate) fn create(
     inputs: &[PathBuf],
@@ -473,6 +554,18 @@ fn write_zip(
     progress: &Progress,
 ) -> Result<()> {
     let mut zip = zip::ZipWriter::new(BufWriter::new(File::create(path)?));
+    add_to_zip(&mut zip, files, level, password, progress)?;
+    zip.finish().map_err(Error::other)?.flush()?;
+    Ok(())
+}
+
+fn add_to_zip<W: Write + Seek>(
+    zip: &mut zip::ZipWriter<W>,
+    files: &[Input],
+    level: u8,
+    password: Option<&str>,
+    progress: &Progress,
+) -> Result<()> {
     let method = if level == 0 {
         zip::CompressionMethod::Stored
     } else {
@@ -494,10 +587,9 @@ fn write_zip(
         } else {
             zip.start_file(input.name.as_str(), options)
                 .map_err(Error::other)?;
-            io::copy(&mut open_input(input, progress)?, &mut zip)?;
+            io::copy(&mut open_input(input, progress)?, zip)?;
         }
     }
-    zip.finish().map_err(Error::other)?.flush()?;
     Ok(())
 }
 
