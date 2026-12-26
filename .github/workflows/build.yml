@@ -35,7 +35,7 @@ jobs:
           & $iscc /Qp "/DAppVersion=$version" installer\kabs.iss
           Compress-Archive -DestinationPath "dist\Kabs-$version-windows-portable.zip" -Path target\release\kabs.exe, target\release\kabs-gui.exe, LICENSE, THIRD-PARTY.md
 
-      - name: Upgrade a per-user install, use it and uninstall
+      - name: Move a per-user install to Program Files, use it and uninstall
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -76,6 +76,48 @@ jobs:
           Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
           Start-Sleep -Seconds 5
           Expect (-not (Test-Path $app)) 'uninstall left the program folder behind'
+
+      # For PCs where people have no administrator rights: "Install for me only".
+      # This machine's account is an administrator, so what is checked is that
+      # nothing is written outside the user's own folders and registry.
+      - name: Install for one user only, use it and uninstall
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = 'Stop'
+          function Install($exe) {
+            $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "setup failed: $($p.ExitCode)" }
+          }
+          function Expect($condition, $message) { if (-not $condition) { throw $message } }
+          $app = "$env:LOCALAPPDATA\Programs\Kabs"
+          $id = '{B41AA692-1BDF-4503-90A9-6CBB39DAB603}'
+          $setup = (Get-ChildItem dist\*-setup.exe)[0].FullName
+
+          # The setup must start without asking for administrator rights.
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($setup))
+          Expect ($text -match 'level="asInvoker"') 'the setup demands elevation as it starts'
+
+          # From 0.2.1, installed for one user, to the new version the same way.
+          Install (Get-ChildItem previous\*.exe)[0].FullName
+          Install $setup
+          & "$app\kabs.exe" --version
+          Expect (Test-Path "$app\kabs_shell.dll") 'the menu DLL is missing'
+          Expect (-not (Test-Path "$env:ProgramFiles\Kabs")) 'something went into Program Files'
+          Expect (-not (Test-Path "HKLM:\Software\Classes\CLSID\$id")) 'the menu was registered for the whole machine'
+          Expect (Test-Path "HKCU:\Software\Classes\CLSID\$id\InprocServer32") 'the menu is not registered'
+          Expect (Test-Path 'HKCU:\Software\Classes\Kabs.Archive\shell\open\command') 'file association missing'
+          Expect (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shellex\ContextMenuHandlers\Kabs') 'menu entry for files missing'
+          Expect (Test-Path 'HKCU:\Software\Classes\Directory\shellex\ContextMenuHandlers\Kabs') 'menu entry for folders missing'
+          Expect (-not (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\KabsCompress')) 'an old menu entry was left behind'
+          Expect (-not (Test-Path 'HKCU:\Software\Classes\SystemFileAssociations\.zip\shell\KabsExtract')) 'an old menu entry was left behind'
+          $menu = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([guid]$id))
+          Expect ($null -ne $menu) 'the menu DLL did not load'
+
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          Start-Sleep -Seconds 5
+          Expect (-not (Test-Path $app)) 'uninstall left the program folder behind'
+          Expect (-not (Test-Path "HKCU:\Software\Classes\CLSID\$id")) 'uninstall left the menu registered'
 
       - uses: actions/upload-artifact@v7
         with:
