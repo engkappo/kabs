@@ -1,33 +1,57 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui;
 use egui_phosphor::regular as icons;
-use kabs_core::{BenchRow, Error, Job, Overwrite, Report};
+use kabs_core::names::{archive_stem, folder_for, is_archive, new_archive_path};
+use kabs_core::{BenchRow, CompressOptions, Error, Format, Job, Overwrite, Report};
 
 use crate::browser::{self, Browser};
 use crate::compress::{self, Form};
 use crate::lang::{colored, heading, shaped, sized, weak, Lang};
 use crate::task::{Done, Task};
 use crate::theme::{self, palette};
-use crate::util::{folder_for, reveal, size};
-use crate::widgets::{action, card, header, preferences, tile, Kind};
+use crate::util::{reveal, size};
+use crate::widgets::{action, card, header, input, preferences, tile, Kind};
 
 /// How the program was launched.
 pub enum Start {
     Home,
     Open(PathBuf),
     Compress(Vec<PathBuf>),
-    ExtractHere(PathBuf),
+    /// Make an archive of these straight away, beside them.
+    Add(Vec<PathBuf>, Format),
+    /// Ask where to, then extract.
+    Extract(Vec<PathBuf>),
+    /// Extract into the folder each archive is in.
+    ExtractHere(Vec<PathBuf>),
+    /// Extract each into a folder named after it.
+    ExtractEach(Vec<PathBuf>),
     SelfExtract(PathBuf),
+}
+
+impl Start {
+    /// Whether there is nothing to ask before starting.
+    pub fn runs_at_once(&self) -> bool {
+        matches!(
+            self,
+            Start::Add(..) | Start::ExtractHere(_) | Start::ExtractEach(_)
+        )
+    }
 }
 
 enum Screen {
     Home,
     Compress,
     Browse(Box<Browser>),
-    Unpack { archive: PathBuf, dest: String },
+    Unpack {
+        archives: Vec<PathBuf>,
+        dest: String,
+    },
     Bench(Vec<BenchRow>),
+    /// Behind a job from the right-click menu.
+    Blank,
 }
 
 /// A question for the password, and what to retry with it.
@@ -50,8 +74,12 @@ pub struct App {
     result: Option<Result<Report, String>>,
     /// Program to build once the current compression finishes.
     pending_sfx: Option<PathBuf>,
-    /// A job to start on the next frame.
-    queued: Option<Job>,
+    /// Jobs to run one after another, starting on the next frame.
+    queue: VecDeque<Job>,
+    /// Files and warnings of the jobs of a queue that have finished.
+    so_far: (u64, u64, Vec<String>),
+    /// Started from the right-click menu: close once the work is done.
+    errand: bool,
     lang: Lang,
     /// Folder to return to when an edited archive is read again.
     return_to: Option<String>,
@@ -78,7 +106,9 @@ impl App {
             ask: None,
             result: None,
             pending_sfx: None,
-            queued: None,
+            queue: VecDeque::new(),
+            so_far: Default::default(),
+            errand: false,
             lang: Lang::load(),
             return_to: None,
         };
@@ -87,17 +117,58 @@ impl App {
             Start::Home => {}
             Start::Open(path) => app.open(ctx, path),
             Start::Compress(paths) => app.compress(paths),
-            Start::ExtractHere(archive) => {
-                let job = extract_job(archive.clone(), folder_for(&archive), Vec::new(), None);
-                let title = app.lang.t("Extracting", "جارٍ فك الضغط");
-                app.task = Some(Task::job(ctx, title, job));
+            Start::Add(inputs, format) => {
+                let output = new_archive_path(&inputs, format.extension());
+                let options = CompressOptions {
+                    format,
+                    ..Default::default()
+                };
+                app.run_errand([Job::Compress {
+                    inputs,
+                    output,
+                    options,
+                }]);
+            }
+            Start::ExtractHere(archives) => app.run_errand(archives.into_iter().map(|archive| {
+                let dest = archive.parent().unwrap_or(Path::new(".")).to_path_buf();
+                extract_job(archive, dest, Vec::new(), None)
+            })),
+            Start::ExtractEach(archives) => app.run_errand(archives.into_iter().map(|archive| {
+                let dest = folder_for(&archive);
+                extract_job(archive, dest, Vec::new(), None)
+            })),
+            Start::Extract(archives) => {
+                // One archive gets its own folder; several share theirs.
+                let dest = match archives.as_slice() {
+                    [only] => folder_for(only),
+                    _ => archives
+                        .first()
+                        .and_then(|a| a.parent())
+                        .unwrap_or(Path::new("."))
+                        .to_path_buf(),
+                };
+                app.errand = true;
+                app.screen = Screen::Unpack {
+                    archives,
+                    dest: dest.to_string_lossy().into_owned(),
+                };
             }
             Start::SelfExtract(exe) => {
                 let dest = folder_for(&exe).to_string_lossy().into_owned();
-                app.screen = Screen::Unpack { archive: exe, dest };
+                app.screen = Screen::Unpack {
+                    archives: vec![exe],
+                    dest,
+                };
             }
         }
         app
+    }
+
+    /// Jobs chosen from the right-click menu.
+    fn run_errand(&mut self, jobs: impl IntoIterator<Item = Job>) {
+        self.errand = true;
+        self.screen = Screen::Blank;
+        self.queue.extend(jobs);
     }
 
     fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
@@ -158,7 +229,33 @@ impl App {
                         self.wrap_as_program(ctx, archive.clone(), exe);
                         return;
                     }
-                    report.message = self.summary_of(&job, &report);
+                    let summary = self.summary_of(&job, &report);
+                    let (jobs, files, warnings) = &mut self.so_far;
+                    if !self.queue.is_empty() {
+                        *jobs += 1;
+                        *files += report.files;
+                        warnings.append(&mut report.warnings);
+                        return;
+                    }
+                    report.message = summary;
+                    if *jobs > 0 {
+                        report.files += std::mem::take(files);
+                        report.warnings.splice(0..0, warnings.drain(..));
+                        let archives = std::mem::take(jobs) + 1;
+                        report.message = match self.lang {
+                            Lang::En => {
+                                format!("Extracted {} files from {archives} archives", report.files)
+                            }
+                            Lang::Ar => {
+                                format!("تم فك {} ملف من {archives} أرشيف", report.files)
+                            }
+                        };
+                        report.bytes_in = 0;
+                    }
+                    // Like other archivers: nothing to read, so just close.
+                    if self.errand && report.warnings.is_empty() {
+                        return;
+                    }
                     // "30 B -> 2.9 MB" would only puzzle after adding one file.
                     if matches!(*job, Job::Update { .. }) {
                         report.bytes_in = 0;
@@ -182,7 +279,10 @@ impl App {
                         retry: Retry::Job(job),
                     });
                 }
-                Err(Error::WrongPassword) if matches!(*job, Job::Update { .. }) => {
+                // Ask again rather than give up on a mistyped password.
+                Err(Error::WrongPassword)
+                    if matches!(*job, Job::Update { .. } | Job::Extract { .. }) =>
+                {
                     self.result = Some(Err(self.describe(&Error::WrongPassword)));
                     self.ask = Some(Ask {
                         password: String::new(),
@@ -192,7 +292,20 @@ impl App {
                 Err(e) => {
                     self.pending_sfx = None;
                     self.return_to = None;
-                    self.result = Some(Err(self.describe(&e)));
+                    let mut message = self.describe(&e);
+                    // Say which of several archives it was.
+                    if !self.queue.is_empty() || self.so_far.0 > 0 {
+                        if let Job::Extract { archive, .. } = job.as_ref() {
+                            let name = archive.file_name().unwrap_or_default();
+                            message = format!("{}: {message}", name.to_string_lossy());
+                        }
+                    }
+                    self.queue.clear();
+                    self.so_far = Default::default();
+                    // Cancelling an errand needs no message.
+                    if !(self.errand && matches!(e, Error::Cancelled)) {
+                        self.result = Some(Err(message));
+                    }
                 }
             },
             Done::Bench(result) => match result {
@@ -262,7 +375,7 @@ impl App {
     }
 
     fn pick_repair(&mut self, archive: &Path) {
-        let name = format!("repaired-{}.kabs", crate::util::archive_stem(archive));
+        let name = format!("repaired-{}.kabs", archive_stem(archive));
         let output = rfd::FileDialog::new()
             .set_directory(archive.parent().unwrap_or(Path::new(".")))
             .set_file_name(name)
@@ -276,7 +389,7 @@ impl App {
                 archive: archive.to_path_buf(),
                 output,
             };
-            self.queued = Some(job);
+            self.queue.push_back(job);
         }
     }
 
@@ -459,10 +572,18 @@ impl App {
 
     fn unpack(&mut self, ui: &mut egui::Ui) {
         let mut lang = self.lang;
-        let Screen::Unpack { archive, dest } = &mut self.screen else {
+        let errand = self.errand;
+        let Screen::Unpack { archives, dest } = &mut self.screen else {
             return;
         };
-        let name = archive.file_name().unwrap_or_default().to_string_lossy();
+        let name = match archives.as_slice() {
+            [only] => only
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            many => format!("{} {}", many.len(), lang.t("archives", "أرشيف")),
+        };
         let far = if lang.rtl() {
             egui::Layout::left_to_right(egui::Align::Center)
         } else {
@@ -473,13 +594,17 @@ impl App {
         ui.add_space(30.0);
         let mut start = false;
         card(ui, lang, |ui| {
-            let title = lang.t("Self-extracting archive", "أرشيف ذاتي الفك");
+            let title = if errand {
+                lang.t("Extract files", "فك الملفات")
+            } else {
+                lang.t("Self-extracting archive", "أرشيف ذاتي الفك")
+            };
             ui.label(heading(ui, title));
             ui.label(weak(ui, &name));
             ui.add_space(8.0);
             ui.label(shaped(ui, lang.t("Extract to", "فك الضغط إلى")));
             lang.row(ui, |ui| {
-                ui.add(egui::TextEdit::singleline(dest).desired_width(520.0));
+                input(ui, egui::TextEdit::singleline(dest).desired_width(520.0));
                 let browse = lang.t("Browse", "استعراض");
                 if action(ui, icons::FOLDER_OPEN, browse, true, Kind::Normal).clicked() {
                     if let Some(folder) = rfd::FileDialog::new().pick_folder() {
@@ -493,12 +618,14 @@ impl App {
             start = action(ui, icons::EXPORT, label, ready, Kind::Primary).clicked();
         });
         if start {
-            self.queued = Some(extract_job(
-                archive.clone(),
-                PathBuf::from(dest.trim()),
-                Vec::new(),
-                None,
-            ));
+            let dest = PathBuf::from(dest.trim());
+            let jobs = archives
+                .iter()
+                .map(|a| extract_job(a.clone(), dest.clone(), Vec::new(), None));
+            self.queue.extend(jobs);
+            if errand {
+                self.screen = Screen::Blank;
+            }
         }
         self.lang = lang;
     }
@@ -628,8 +755,8 @@ impl App {
                         let text = lang.t("That password did not work.", "كلمة المرور غير صحيحة.");
                         ui.label(colored(ui, text, ui.visuals().error_fg_color));
                     }
-                    let field =
-                        ui.add(egui::TextEdit::singleline(&mut ask.password).password(true));
+                    let edit = egui::TextEdit::singleline(&mut ask.password).password(true);
+                    let field = input(ui, edit);
                     submit = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if !submit {
                         field.request_focus();
@@ -668,6 +795,8 @@ impl App {
                 self.ask = None;
                 self.result = None;
                 self.return_to = None;
+                self.queue.clear();
+                self.so_far = Default::default();
             }
             return;
         }
@@ -734,12 +863,20 @@ impl eframe::App for App {
             self.task = None;
             self.finished(&ctx, done);
         }
-        if let Some(job) = self.queued.take() {
-            let title = match job {
-                Job::Repair { .. } => self.lang.t("Repairing", "جارٍ الإصلاح"),
-                _ => self.lang.t("Extracting", "جارٍ فك الضغط"),
-            };
-            self.start(&ctx, title, job);
+        if self.task.is_none() && self.ask.is_none() {
+            if let Some(job) = self.queue.pop_front() {
+                let title = match job {
+                    Job::Repair { .. } => self.lang.t("Repairing", "جارٍ الإصلاح"),
+                    Job::Compress { .. } => self.lang.t("Compressing", "جارٍ الضغط"),
+                    _ => self.lang.t("Extracting", "جارٍ فك الضغط"),
+                };
+                self.start(&ctx, title, job);
+            }
+        }
+        // An errand with nothing left to do or to say is over.
+        let idle = self.task.is_none() && self.ask.is_none() && self.result.is_none();
+        if self.errand && idle && self.queue.is_empty() && matches!(self.screen, Screen::Blank) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         // Windows can put the window on screen after the first picture was drawn,
         // which leaves it white until the pointer moves over it. This happens when
@@ -759,8 +896,8 @@ impl eframe::App for App {
         if !dropped.is_empty() && self.task.is_none() && self.ask.is_none() {
             match &self.screen {
                 Screen::Compress => self.form.add(dropped),
-                Screen::Unpack { .. } => {}
-                _ if dropped.len() == 1 && crate::is_archive(&dropped[0]) => {
+                Screen::Unpack { .. } | Screen::Blank => {}
+                _ if dropped.len() == 1 && is_archive(&dropped[0]) => {
                     self.open(&ctx, dropped[0].clone());
                 }
                 // Files dropped on an open archive go into the folder shown.
@@ -777,6 +914,7 @@ impl eframe::App for App {
                 Screen::Browse(_) => self.browse(ui),
                 Screen::Unpack { .. } => self.unpack(ui),
                 Screen::Bench(_) => self.bench(ui),
+                Screen::Blank => {}
                 Screen::Compress => match self.form.show(ui, &mut self.lang) {
                     compress::Action::None => {}
                     compress::Action::Back => self.screen = Screen::Home,

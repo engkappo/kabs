@@ -9,7 +9,9 @@ mod error;
 mod formats;
 mod io_util;
 pub mod job;
+// Used by the desktop app and its right-click menu.
 mod kabs;
+pub mod names;
 mod paths;
 mod progress;
 mod recovery;

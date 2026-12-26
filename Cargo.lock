@@ -1951,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-android"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "jni",
  "kabs-core",
@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "clap",
  "kabs-core",
@@ -1970,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "blake3",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "kabs-gui"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "egui-phosphor",
@@ -2004,6 +2004,16 @@ dependencies = [
  "rfd",
  "sys-locale",
  "unicode-bidi",
+ "winresource",
+]
+
+[[package]]
+name = "kabs-shell"
+version = "0.3.0"
+dependencies = [
+ "tempfile",
+ "windows",
+ "windows-core",
  "winresource",
 ]
 

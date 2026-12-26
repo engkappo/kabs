@@ -310,3 +310,17 @@ pub fn file_icon(name: &str, is_dir: bool) -> &'static str {
         _ => icons::FILE,
     }
 }
+
+/// A text field whose outline still shows while it is being typed in. egui
+/// draws that outline, and selected text, in the selection colours, which here
+/// are meant for filled buttons: white on a white card.
+pub fn input(ui: &mut egui::Ui, field: egui::TextEdit<'_>) -> Response {
+    let palette = palette(ui);
+    let before = ui.visuals().selection;
+    let selection = &mut ui.visuals_mut().selection;
+    selection.bg_fill = palette.soft;
+    selection.stroke = egui::Stroke::new(1.5, palette.accent);
+    let response = ui.add(field);
+    ui.visuals_mut().selection = before;
+    response
+}

@@ -8,7 +8,7 @@ repository.workspace = true
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
 egui-phosphor = "0.15.0"
-kabs-core = { version = "0.2.1", path = "../kabs-core", features = ["unrar"] }
+kabs-core = { version = "0.3.0", path = "../kabs-core", features = ["unrar"] }
 rfd = "0.18.0"
 sys-locale = "0.3.2"
 unicode-bidi = "0.3.18"

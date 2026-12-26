@@ -21,7 +21,7 @@ Get the latest build from the [Releases page](https://github.com/engkappo/kabs/r
 
 | File | For |
 | --- | --- |
-| `Kabs-x.y.z-windows-setup.exe` | Windows 10/11, 64-bit. Installs for your user, no administrator needed. |
+| `Kabs-x.y.z-windows-setup.exe` | Windows 10/11, 64-bit. Installs into Program Files and adds the right-click menu. Without administrator rights, choose "only for me". |
 | `Kabs-x.y.z-windows-portable.zip` | Windows, without installing. |
 | `Kabs-x.y.z-android.apk` | Android 8.0 or newer (arm64, arm, x86-64). |
 
@@ -47,6 +47,19 @@ access", which it needs to compress and extract your files.
 
 RAR archives can be opened but not created: the RAR compression method is
 proprietary.
+
+## Right-click menu (Windows)
+
+The installer adds a **Kabs** submenu in File Explorer:
+
+| Right-click on | Kabs offers |
+| --- | --- |
+| an archive | Open with Kabs, Extract files..., Extract Here, Extract to *name*\\ |
+| several archives | Extract files..., Extract Here, Extract each to its own folder, Add to archive... |
+| other files or folders | Add to archive..., Add to *name*.kabs, Add to *name*.zip |
+
+Nothing is overwritten: a file that already exists gets a number added to its
+name. On Windows 11 the submenu is under **Show more options**.
 
 ## Command line
 
@@ -96,7 +109,7 @@ data will differ; `kabs bench` shows what each codec does with it.
 Desktop (needs [Rust](https://rustup.rs)):
 
 ```sh
-cargo build --release -p kabs-cli -p kabs-gui
+cargo build --release -p kabs-cli -p kabs-gui -p kabs-shell
 cargo test --workspace --features kabs-core/unrar
 ```
 

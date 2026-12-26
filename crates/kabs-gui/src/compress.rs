@@ -9,7 +9,7 @@ use kabs_core::{Codec, CompressOptions, Format, Job};
 use crate::lang::{colored, shaped, weak, Lang};
 use crate::theme::palette;
 use crate::util::size;
-use crate::widgets::{action, card, file_icon, header, tool_small, Kind};
+use crate::widgets::{action, card, file_icon, header, input, tool_small, Kind};
 
 const FORMATS: [Format; 6] = [
     Format::Kabs,
@@ -94,16 +94,8 @@ impl Form {
             return;
         }
         let parent = first.parent().unwrap_or(Path::new("."));
-        let stem = if self.inputs.len() == 1 {
-            if first.is_dir() {
-                first.file_name()
-            } else {
-                first.file_stem()
-            }
-        } else {
-            parent.file_name()
-        };
-        let stem = stem.map_or("Archive".into(), |s| s.to_string_lossy().into_owned());
+        let inputs: Vec<PathBuf> = self.inputs.iter().map(|(p, _)| p.clone()).collect();
+        let stem = kabs_core::names::new_archive_stem(&inputs);
         let name = format!("{stem}.{}", self.options.format.extension());
         self.output = parent.join(name).to_string_lossy().into_owned();
     }
@@ -252,7 +244,7 @@ impl Form {
     fn main_options(&mut self, ui: &mut egui::Ui, lang: Lang) {
         lang.field(ui, lang.t("Save as", "حفظ باسم"), |ui| {
             let field = egui::TextEdit::singleline(&mut self.output).desired_width(430.0);
-            self.named |= ui.add(field).changed();
+            self.named |= input(ui, field).changed();
             let browse = lang.t("Browse", "استعراض");
             if action(ui, icons::FOLDER_OPEN, browse, true, Kind::Normal).clicked() {
                 if let Some(path) = rfd::FileDialog::new().save_file() {
@@ -290,7 +282,7 @@ impl Form {
             let field = egui::TextEdit::singleline(&mut self.password)
                 .password(true)
                 .hint_text(hint);
-            ui.add(field);
+            input(ui, field);
         });
         // Asked for only once there is something to repeat.
         if !self.password.is_empty() || !self.repeat.is_empty() {
@@ -298,7 +290,10 @@ impl Form {
                 ui,
                 lang.t("Repeat password", "تأكيد كلمة المرور"),
                 |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.repeat).password(true));
+                    input(
+                        ui,
+                        egui::TextEdit::singleline(&mut self.repeat).password(true),
+                    );
                 },
             );
         }
@@ -323,11 +318,10 @@ impl Form {
         }
 
         lang.field(ui, lang.t("Leave out", "استثناء"), |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.exclude)
-                    .hint_text("*.tmp; node_modules")
-                    .desired_width(300.0),
-            );
+            let field = egui::TextEdit::singleline(&mut self.exclude)
+                .hint_text("*.tmp; node_modules")
+                .desired_width(300.0);
+            input(ui, field);
         });
 
         if !kabs {

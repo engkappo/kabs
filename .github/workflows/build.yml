@@ -22,7 +22,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --release --workspace --all-targets --features kabs-core/unrar -- -D warnings
       - run: cargo test --release --workspace --features kabs-core/unrar
-      - run: cargo build --release -p kabs-cli -p kabs-gui
+      - run: cargo build --release -p kabs-cli -p kabs-gui -p kabs-shell
 
       - name: Package the installer and a portable zip
         shell: pwsh
@@ -35,26 +35,47 @@ jobs:
           & $iscc /Qp "/DAppVersion=$version" installer\kabs.iss
           Compress-Archive -DestinationPath "dist\Kabs-$version-windows-portable.zip" -Path target\release\kabs.exe, target\release\kabs-gui.exe, LICENSE, THIRD-PARTY.md
 
-      - name: Install, use and uninstall
+      - name: Upgrade a per-user install, use it and uninstall
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $ErrorActionPreference = 'Stop'
-          $setup = (Get-ChildItem dist\*-setup.exe)[0].FullName
-          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "setup failed: $($p.ExitCode)" }
-          $app = "$env:LOCALAPPDATA\Programs\Kabs"
+          function Install($exe, $mode) {
+            $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', $mode -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "setup failed: $($p.ExitCode)" }
+          }
+          function Expect($condition, $message) { if (-not $condition) { throw $message } }
+          $old = "$env:LOCALAPPDATA\Programs\Kabs"
+          $app = "$env:ProgramFiles\Kabs"
+
+          # What people already have: 0.2.1, installed for one user.
+          gh release download v0.2.1 --pattern '*-setup.exe' --dir previous
+          Install (Get-ChildItem previous\*.exe)[0].FullName '/CURRENTUSER'
+          Expect (Test-Path "$old\kabs-gui.exe") '0.2.1 did not install'
+
+          Install (Get-ChildItem dist\*-setup.exe)[0].FullName '/ALLUSERS'
+          Expect (-not (Test-Path "$old\kabs-gui.exe")) 'the per-user copy was left behind'
+          Expect (-not (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\KabsCompress')) 'an old menu entry was left behind'
           & "$app\kabs.exe" --version
           & "$app\kabs.exe" a smoke.kabs crates --recovery 5 -p pw
           & "$app\kabs.exe" t smoke.kabs -p pw
           & "$app\kabs.exe" x smoke.kabs -p pw -o smoke-out
-          if (-not (Test-Path smoke-out\crates\kabs-core\src\lib.rs)) { throw 'extraction is incomplete' }
+          Expect (Test-Path smoke-out\crates\kabs-core\src\lib.rs) 'extraction is incomplete'
           & "$app\kabs.exe" sfx smoke.kabs smoke-sfx.exe
-          if (-not (Test-Path 'HKCU:\Software\Classes\Kabs.Archive\shell\open\command')) { throw 'file association missing' }
-          if (-not (Test-Path -LiteralPath 'HKCU:\Software\Classes\*\shell\KabsCompress\command')) { throw 'right-click entry missing' }
+          Expect (Test-Path 'HKLM:\Software\Classes\Kabs.Archive\shell\open\command') 'file association missing'
+          Expect (Test-Path -LiteralPath 'HKLM:\Software\Classes\*\shellex\ContextMenuHandlers\Kabs') 'menu entry for files missing'
+          Expect (Test-Path 'HKLM:\Software\Classes\Directory\shellex\ContextMenuHandlers\Kabs') 'menu entry for folders missing'
+          # Windows can load the menu from where it was registered.
+          $type = [Type]::GetTypeFromCLSID([guid]'B41AA692-1BDF-4503-90A9-6CBB39DAB603')
+          $menu = [Activator]::CreateInstance($type)
+          Expect ($null -ne $menu) 'the menu DLL did not load'
+
+          # The DLL is still loaded here, as it is in Explorer during an uninstall.
           Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
           Start-Sleep -Seconds 5
-          if (Test-Path "$app\kabs.exe") { throw 'uninstall left the program behind' }
+          Expect (-not (Test-Path $app)) 'uninstall left the program folder behind'
 
       - uses: actions/upload-artifact@v7
         with:

@@ -9,7 +9,9 @@ use kabs_core::{Format, Listing};
 
 use crate::lang::{shaped, sized, weak, Lang};
 use crate::theme::palette;
-use crate::util::{folder_for, size};
+use crate::util::size;
+use kabs_core::names::folder_for;
+
 use crate::widgets::{action, file_icon, header, tool, Kind};
 
 #[derive(Clone)]

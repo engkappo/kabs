@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn size(bytes: u64) -> String {
     let mut value = bytes as f64;
@@ -14,34 +14,6 @@ pub fn size(bytes: u64) -> String {
         format!("{bytes} B")
     } else {
         format!("{value:.1} {unit}")
-    }
-}
-
-/// `report.tar.gz` -> `report`, `photos.kabs.001` -> `photos`.
-pub fn archive_stem(path: &Path) -> String {
-    let mut name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    for ext in [
-        ".001", ".kabs", ".zip", ".7z", ".rar", ".gz", ".tgz", ".xz", ".txz", ".zst", ".bz2",
-        ".tar", ".exe",
-    ] {
-        if name.len() > ext.len() && name.to_lowercase().ends_with(ext) {
-            name.truncate(name.len() - ext.len());
-        }
-    }
-    name
-}
-
-/// A folder next to the archive, named after it.
-pub fn folder_for(archive: &Path) -> PathBuf {
-    let folder = archive.with_file_name(archive_stem(archive));
-    if folder.is_file() {
-        folder.with_file_name(format!("{} files", archive_stem(archive)))
-    } else {
-        folder
     }
 }
 

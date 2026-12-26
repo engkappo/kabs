@@ -7,7 +7,7 @@ plugins {
 //   cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
 //     -o android/app/src/main/jniLibs build --release -p kabs-android
 
-val kabsVersion = (findProperty("kabsVersion") as String?) ?: "0.2.1"
+val kabsVersion = (findProperty("kabsVersion") as String?) ?: "0.3.0"
 val keystore: String? = System.getenv("KABS_KEYSTORE_FILE")
 
 android {
